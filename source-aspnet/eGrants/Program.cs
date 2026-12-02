@@ -350,14 +350,6 @@ catch (Exception ex)
 // Global exception handling middleware
 app.UseMiddleware<ExceptionHandling>();
 
-// Enforce HSTS in non-development environments.
-// "Local" is treated as a development-like environment so local runs behave the
-// same as Development (no HSTS) even though appsettings.Development.json is not loaded.
-if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Local"))
-{
-    app.UseHsts();
-}
-
 #if !DEBUG
  // Handles unhandled exceptions (500 errors)
  app.UseExceptionHandler("/Error");
@@ -566,6 +558,13 @@ app.Use(async (context, next) =>
         }
 
         context.Session.SetString("userid", userId);
+
+        // Earliest point the resolved user id is available in session for this request.
+        Log.Information(
+            "User session initialized. UserId={UserId}, Path={Path}, TraceId={TraceId}",
+            userId,
+            context.Request.Path,
+            context.TraceIdentifier);
 
         // Determine IC (Institute/Org Code) - default to NCI
         var ic = eGrants.Common.EntraIdUserResolver.ResolveIc(context.User);
