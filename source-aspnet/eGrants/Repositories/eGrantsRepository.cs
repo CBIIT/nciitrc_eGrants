@@ -35,6 +35,7 @@ namespace eGrants.Repositories
             using (var cmd = new SqlCommand("dbo.sp_web_egrants", conn))
             {
                 cmd.CommandType = CommandType.StoredProcedure;
+                cmd.CommandTimeout = 60;
 
                 cmd.Parameters.AddWithValue("@str", searchString ?? (object)DBNull.Value);
                 cmd.Parameters.AddWithValue("@grant_id", grantId);
@@ -290,6 +291,7 @@ namespace eGrants.Repositories
                 using (var scope = _serviceScopeFactory.CreateScope())
                 {
                     var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    context.Database.SetCommandTimeout(60);
 
                     // Execute the OPENQUERY and return the results.
                     return await context.PersonInvolvements
@@ -370,9 +372,17 @@ namespace eGrants.Repositories
                     {
                         while (await reader.ReadAsync())
                         {
+                            // Skip rows without a category id to avoid casting DBNull
+                            if (reader["category_id"] == DBNull.Value)
+                            {
+                                continue;
+                            }
+
                             // Force cast to int regardless of underlying SQL type
                             int categoryId = Convert.ToInt32(reader["category_id"]);
-                            string categoryName = reader["category_name"].ToString();
+                            string categoryName = reader["category_name"] == DBNull.Value
+                                ? string.Empty
+                                : reader["category_name"].ToString();
 
                             categoryList.Add($"{categoryId}:{categoryName}");
                         }
@@ -415,7 +425,8 @@ namespace eGrants.Repositories
 
             await using var command = new SqlCommand(sqlQuery, connection)
             {
-                CommandType = CommandType.StoredProcedure
+                CommandType = CommandType.StoredProcedure,
+                CommandTimeout = 60
             };
 
             command.Parameters.Add("@term", SqlDbType.VarChar).Value = term;
