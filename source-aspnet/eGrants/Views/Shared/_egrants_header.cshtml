@@ -4,8 +4,8 @@
     Layout = null;
 
     // prod mode
-    string browserTimeout = "2 * 60 * 60 * 1000";   // "7200000" 2 * 60 * 60 * 1000     // 2 hours
-    string whenToDisplayTimoutDialog = "15 * 60 * 1000";      // 15 minutes
+    // string browserTimeout = "90 * 60 * 1000";   // Disabled 90-minute inactivity timeout
+    // string whenToDisplayTimoutDialog = "15 * 60 * 1000";      // Disabled 15-minute warning timer
 }
 
 <!DOCTYPE html>
@@ -34,8 +34,25 @@
         var QuickLinkType = [];
 
         var currentView = "StandardForm";
-        var remainingAutoLogoutMS = @browserTimeout;
-        var displayDialogAtRemainingTime = @whenToDisplayTimoutDialog;       // 15000 * 60
+        var enableInactivityTimeout = false;
+        var autoLogoutMS = 0;
+        var displayDialogAtRemainingTime = 0;
+
+        // Track the wall-clock time of the last activity instead of counting interval
+        // ticks. Background/inactive tabs get their timers throttled (and eventually
+        // frozen) by the browser, so a tick-based countdown stalls when the browser is
+        // left alone and the dialog never appears. Deriving the remaining time from
+        // Date.now() is immune to that throttling.
+        var lastActivityMS = Date.now();
+        var remainingAutoLogoutMS = autoLogoutMS;
+
+        // Track the wall-clock time of the last activity instead of counting interval
+        // ticks. Background/inactive tabs get their timers throttled (and eventually
+        // frozen) by the browser, so a tick-based countdown stalls when the browser is
+        // left alone and the dialog never appears. Deriving the remaining time from
+        // Date.now() is immune to that throttling.
+        var lastActivityMS = Date.now();
+        var remainingAutoLogoutMS = autoLogoutMS;
 
 
 
@@ -67,24 +84,28 @@
             } else QuickLink.style.display = "none";
             }
 
-            document.addEventListener('mousemove', keyAndMouseListener, false);
-            document.addEventListener('keypress', keyAndMouseListener, false);
+            if (enableInactivityTimeout) {
+                document.addEventListener('mousemove', keyAndMouseListener, false);
+                document.addEventListener('keypress', keyAndMouseListener, false);
+            }
 
             updateAuditOrGrantYearModeFromCookie();
 
-            setInterval(updateTimeout, 1000);
+            if (enableInactivityTimeout) {
+                setInterval(updateTimeout, 1000);
+            }
         });
 
         var keyAndMouseListener = function () {
             var dialogCurrentlyVisible = $('#timeoutModalId').is(':visible');
             // if timed out dialog is up, just let it be hosed for AWOL user
             if (!dialogCurrentlyVisible) {
-                remainingAutoLogoutMS = @browserTimeout;
+                lastActivityMS = Date.now();
             }
         };
 
         function timeoutExtended() {
-            remainingAutoLogoutMS = @browserTimeout;
+            lastActivityMS = Date.now();
             if ($('#timeoutModalId').is(':visible'))
                 $("#timeoutModalId").modal('hide');
             if ($('#timedoutModalId').is(':visible'))
@@ -92,19 +113,23 @@
         }
 
         function updateTimeout() {
-            if (remainingAutoLogoutMS >= 1000)
-                remainingAutoLogoutMS -= 1000;
+            if (!enableInactivityTimeout) {
+                return;
+            }
+
+            // Recompute remaining time from the real clock so a throttled/frozen
+            // background timer can't stall the countdown.
+            remainingAutoLogoutMS = autoLogoutMS - (Date.now() - lastActivityMS);
+            if (remainingAutoLogoutMS < 0)
+                remainingAutoLogoutMS = 0;
             var dialogCurrentlyVisible = $('#timeoutModalId').is(':visible');
             var timedOutDialogCurrentlyVisible = $('#timedoutModalId').is(':visible');
             if ((remainingAutoLogoutMS < displayDialogAtRemainingTime) && !dialogCurrentlyVisible && !timedOutDialogCurrentlyVisible) {
                 $("#timeoutModalId").modal('show');
             }
-            var seconds = remainingAutoLogoutMS / 1000;
-            var mins = 0;
-            while (seconds > 59) {
-                seconds -= 60;
-                mins += 1;
-            }
+            var totalSeconds = Math.floor(remainingAutoLogoutMS / 1000);
+            var seconds = totalSeconds % 60;
+            var mins = Math.floor(totalSeconds / 60);
             var secondsText = "" + seconds;
             if (seconds <= 9)
                 secondsText = "0" + secondsText;
@@ -113,11 +138,22 @@
                 minutesText = "0" + minutesText;
             document.getElementById('timeout-mins').innerHTML = minutesText;
             document.getElementById('timeout-secs').innerHTML = secondsText;
-
+            
             if (seconds == 0 && mins == 0 && !timedOutDialogCurrentlyVisible) {
                 $("#timeoutModalId").modal('hide');
                 $("#timedoutModalId").modal('show');
+                // Remove only the user's name once the session has timed out so
+                // stale user identity is not displayed. The "Logged in as:" and
+                // "Version:" labels remain visible.
+                var loggedInUserName = document.getElementById('loggedInUserName');
+                if (loggedInUserName) {
+                    loggedInUserName.style.display = "none";
+                }
             }
+        }
+
+        function forceFullSignOut() {
+            timeoutExtended();
         }
 
         function toggleleftpanel() {
@@ -306,15 +342,15 @@
 </head>
 <body>
 
-    <div class="row">
-        <div class="col-lg-2" id="logo">
-            <a title="Skip Header" href="#skip header">Skip Repetitive Navigation Links</a>
-            <a onclick="eGrantLogoClicked();">
-                <img alt="alt tag" src="~/images/eglogo.PNG" width="400" height="50" title="eGrant Links [shift + alt + E]" accesskey="E" />
-            </a>
-        </div>
-        <div class="col-lg-10" id="loginas" style="line-height: 1;">
-            <p style="margin-top: 4px; margin-bottom: 0">Logged in as:@Context.Session.GetString("UserName")</p>
+<div class="row">
+    <div class="col-lg-2" id="logo">
+        <a title="Skip Header" href="#skip header">Skip Repetitive Navigation Links</a>
+        <a onclick="eGrantLogoClicked();">
+            <img alt="alt tag" src="~/images/eglogo.PNG" width="400" height="50" title="eGrant Links [shift + alt + E]" accesskey="E" />
+        </a>
+    </div>
+    <div class="col-lg-10" id="loginas" style="line-height: 1;">
+        <p style="margin-top: 4px; margin-bottom: 0">Logged in as:@Context.Session.GetString("UserName")</p>
             <p style="margin-top: 4px; font-size: 16px;">Version:@Context.Session.GetString("Release")</p>
         </div>
         <!--- <p>Need help? Email to:<a href="mailto:egrantsissues@mail.nih.gov" title="Send email for asking help">egrantsissues@mail.nih.gov</a></p> -->
