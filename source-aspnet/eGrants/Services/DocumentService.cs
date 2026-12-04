@@ -91,6 +91,7 @@ namespace eGrants.Services
         private readonly ISessionInfoService _sessionInfoService;
         private readonly ICommonRepository _commonRepository;
         private readonly IeGrantsService _eGrantsService;
+        private readonly IEraGrantFolderPushService _eraGrantFolderPushService;
         private readonly AppDbContext _context;
 
         /// <summary>
@@ -138,13 +139,19 @@ namespace eGrants.Services
         private static readonly object _standardClientLock = new object();
 
         // Constructor that initializes the repository via dependency injection
-        public DocumentService(IDocumentRepository DocumentRepository, ISessionInfoService sessionInfoService, ICommonRepository commonRepository,
-            IeGrantsService eGrantsService, AppDbContext context = null)
+        public DocumentService(
+            IDocumentRepository DocumentRepository,
+            ISessionInfoService sessionInfoService,
+            ICommonRepository commonRepository,
+            IeGrantsService eGrantsService,
+            IEraGrantFolderPushService eraGrantFolderPushService = null,
+            AppDbContext context = null)
         {
             _documentRepository = DocumentRepository;
             _sessionInfoService = sessionInfoService;
             _commonRepository = commonRepository;
             _eGrantsService = eGrantsService;
+            _eraGrantFolderPushService = eraGrantFolderPushService;
             _context = context;
         }
 
@@ -386,6 +393,15 @@ namespace eGrants.Services
                     result.Url = fileUrl;
                     result.Message = "Done! New document has been created";
                     result.DocumentId = documentId;
+
+                    await TryQueueForEraGrantFolderAsync(
+                        documentId,
+                        applId,
+                        categoryId,
+                        subCategory,
+                        fileName,
+                        sessionInfo,
+                        "doc_create_by_ddrop");
                 }
                 catch (Exception ex)
                 {
@@ -444,6 +460,16 @@ string admin_code,
 
                     result.Url = sessionInfo.ImageServerUrl + sessionInfo.EgrantsDocNewRelativePath + Convert.ToString(docName);
                     result.Message = "Done! New document has been created";
+                    result.DocumentId = document_id;
+
+                    await TryQueueForEraGrantFolderAsync(
+                        document_id,
+                        appl_id,
+                        category_id,
+                        sub_category,
+                        fileName,
+                        sessionInfo,
+                        "doc_create_by_file");
                 }
                 catch (Exception ex)
                 {
@@ -1565,6 +1591,44 @@ string admin_code,
             {
                 Log.Error(ex, "Error reporting document error. DocId={DocId}, User={UserId}", docId, userId);
                 throw;
+            }
+        }
+
+        private async Task TryQueueForEraGrantFolderAsync(
+            int documentId,
+            int applId,
+            int categoryId,
+            string subCategory,
+            string fileName,
+            SessionInfo sessionInfo,
+            string sourceAction)
+        {
+            if (_eraGrantFolderPushService == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await _eraGrantFolderPushService.QueueDocumentAsync(new EraGrantFolderQueueRequest
+                {
+                    DocumentId = documentId,
+                    ApplId = applId,
+                    CategoryId = categoryId,
+                    SubCategory = subCategory ?? string.Empty,
+                    FileName = fileName ?? string.Empty,
+                    UploadedByUserId = sessionInfo?.UserId ?? string.Empty,
+                    Ic = sessionInfo?.Ic ?? string.Empty,
+                    SourceAction = sourceAction,
+                    UploadedOnUtc = DateTime.UtcNow
+                });
+            }
+            catch (Exception ex)
+            {
+                // Queueing failure should never block user upload; log and continue.
+                Log.Warning(ex,
+                    "Failed to queue document {DocumentId} for scheduled eRA grant-folder push.",
+                    documentId);
             }
         }
 

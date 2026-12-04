@@ -1,5 +1,6 @@
 using eGrants.Common;
 using eGrants.DAL;
+using eGrants.Models;
 using eGrants.Repositories;
 using eGrants.Repositories.Interfaces;
 using eGrants.Services;
@@ -179,6 +180,16 @@ builder.Services.AddScoped<ISupplementService, SupplementService>();
 builder.Services.AddScoped<IEgrantsFundingService, EgrantsFundingService>();
 builder.Services.AddScoped<IApplService, ApplService>();
 
+// eRA Grant Folder push queue / scheduled processing
+builder.Services.Configure<EraGrantFolderPushOptions>(builder.Configuration.GetSection("EraGrantFolderPush"));
+builder.Services.AddHttpClient("EraGrantFolderPush", (serviceProvider, client) =>
+{
+    var options = serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<EraGrantFolderPushOptions>>().Value;
+    client.Timeout = TimeSpan.FromSeconds(Math.Max(10, options.TimeoutSeconds));
+});
+builder.Services.AddScoped<IEraGrantFolderPushService, EraGrantFolderPushService>();
+builder.Services.AddHostedService<EraGrantFolderPushWorker>();
+
 // Session configuration
 builder.Services.AddDistributedMemoryCache(); // Required for session
 builder.Services.AddMemoryCache(); // In-memory cache (IMemoryCache) for lookups such as restore file-type resolution
@@ -317,8 +328,17 @@ var app = builder.Build();
 // ====================================================================================
 try
 {
-    IronPdf.License.LicenseKey =
-        "IRONPDF.NATIONALINSTITUTESOFHEALTH.IRO240906.3804.91129-DA12E4CBF3-DBQNBY5HLE5VALY-Q5R6HRQZIG3H-QKT3YRHJTBUH-PNRD6KJMHI5C-G7MCDB5LXYT3-Y5V5MI-LNUL6X3VZT6VUA-IRONPDF.DOTNET.PLUS.5YR-P3KMXU.RENEW.SUPPORT.05.SEP.2029";
+    var ironPdfLicenseKey = builder.Configuration["IRONPDF_LICENSE_KEY"]
+        ?? builder.Configuration["IronPdf:LicenseKey"];
+
+    if (!string.IsNullOrWhiteSpace(ironPdfLicenseKey))
+    {
+        IronPdf.License.LicenseKey = ironPdfLicenseKey;
+    }
+    else
+    {
+        Log.Warning("IronPdf license key is not configured. Set IRONPDF_LICENSE_KEY or IronPdf:LicenseKey.");
+    }
 
     // Disable local disk access or cross-origin requests during rendering.
     IronPdf.Installation.EnableWebSecurity = true;
