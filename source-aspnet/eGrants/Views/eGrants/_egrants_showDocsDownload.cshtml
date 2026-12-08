@@ -153,9 +153,6 @@ This view sends the same request format but benefits from faster server processi
     <div id="overlay">
         <img style="height: 150px; margin-left: 400px; margin-top: 150px; width: 150px;" src="/images/Loading.gif" />
     </div>
-    <div id="afd_ff_warning" style="float:left;padding-left:30px;display:none;padding-top:1px;">
-        <div style="font-weight:bold; float:left;">Warning</div> : icon status for audit file download not supported in Firefox
-    </div>
     <div id="create new buttons" style="display: inline; float: right;">
         <button type="button" id="downloadData_@appl_id" accesskey="D" class="btn btn-sm btn-primary" style="background-color: #008b8b; font-size: medium; height: 35px; width: 150px;" title="Click here to download documents selected [shift + alt + O]"><u>D</u>ownload</button>
   </div>
@@ -227,8 +224,11 @@ This view sends the same request format but benefits from faster server processi
             $(document).ready(function () {
          // Firefox warning for SVG icon compatibility
        var userAgent = navigator.userAgent;
- if (userAgent.indexOf("Firefox") > -1) {
-          document.getElementById("afd_ff_warning").style.display = 'inline';
+      if (userAgent.indexOf("Firefox") > -1) {
+          var firefoxWarning = document.getElementById("afd_ff_warning");
+          if (firefoxWarning) {
+              firefoxWarning.style.display = 'inline';
+          }
         }
 
        // Initialize moment.js date formatting for DataTables
