@@ -235,6 +235,31 @@ namespace eGrants.Common
             return applicationType;
         }
 
+        public string GetUserIcByUserId(string userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return string.Empty;
+            }
+
+            using (var conn = new SqlConnection(_connectionString))
+            {
+                var cmd = new SqlCommand(
+                    @"SELECT TOP 1 p.[profile]
+                      FROM vw_people vp
+                      INNER JOIN profiles p ON p.profile_id = vp.profile_id
+                      WHERE vp.userid = @userid
+                      ORDER BY CASE WHEN vp.active = 1 THEN 0 ELSE 1 END, vp.person_id", conn);
+
+                cmd.CommandType = CommandType.Text;
+                cmd.Parameters.Add("@userid", SqlDbType.VarChar).Value = userId;
+                conn.Open();
+
+                var value = cmd.ExecuteScalar();
+                return value?.ToString() ?? string.Empty;
+            }
+        }
+
         /// <summary>
         /// The uservar.
         /// </summary>

@@ -1,6 +1,11 @@
-﻿@{
+﻿@using Microsoft.AspNetCore.Http
+
+@{
     ViewBag.Title = "eGrants [Access Control Module]";
     Layout = "~/Views/Shared/_egrants_header.cshtml";
+    var enableIcImpersonation = ViewBag.EnableImpersonation != null && (bool)ViewBag.EnableImpersonation;
+    var activeImpersonationUserId = Context.Session.GetString("ImpersonationUserId") ?? string.Empty;
+    var activeImpersonationIc = Context.Session.GetString("ImpersonationIc") ?? string.Empty;
 }
 
 <script language="JavaScript">
@@ -56,6 +61,42 @@
             if (document.getElementById("ddlCoordinators").selectedIndex != 0) {
                 document.getElementById("chkIscoordinator").checked = false;
             }
+        }
+
+        function toggleImpersonation() {
+            var toggle = document.getElementById("chkImpersonationToggle");
+            var userInput = document.getElementById("txtUserid");
+            var icDropdown = document.getElementById("ddlIC");
+
+            if (!toggle || !userInput || !icDropdown) {
+                return false;
+            }
+
+            var selectedIc = "";
+            if (icDropdown.selectedIndex > -1) {
+                selectedIc = icDropdown.options[icDropdown.selectedIndex].text || "";
+            }
+
+            var form = document.createElement("form");
+            form.method = "post";
+            form.action = "@Url.Action("SetImpersonation", "EgrantsAccess")";
+
+            function appendHidden(name, value) {
+                var input = document.createElement("input");
+                input.type = "hidden";
+                input.name = name;
+                input.value = value;
+                form.appendChild(input);
+            }
+
+            appendHidden("enableImpersonation", toggle.checked ? "true" : "false");
+            appendHidden("impersonationUserId", userInput.value || "");
+            appendHidden("selectedIc", selectedIc);
+            appendHidden("returnUrl", window.location.pathname + window.location.search);
+
+            document.body.appendChild(form);
+            form.submit();
+            return true;
         }
 
         //to update user's data
@@ -162,7 +203,6 @@
 
             //check ic
             var url = url + "&ic_id=" + document.getElementById("ddlIC").options[document.getElementById("ddlIC").selectedIndex].value;
-
             //check user position
             if (document.getElementById("ddlPositions").value == '') {
                 alert("Please select user position...");
@@ -204,11 +244,11 @@
                 } else var url = url + "&end_date=" + EndDate;
             } else var url = url + "&end_date=";
 
-            //alert(url);
             if (confirm('Are you sure that you want to ' + act + ' ' + userid + ' account?')) {
                 window.document.location.href = url;
             } else return false;
         }
+
 </script>
 
 <div id="main">
@@ -220,6 +260,19 @@
         <b id="page_title">Access Control Management</b>&#0160;{ Edit }<br />
         @Html.ActionLink("User List", "Index", "EgrantsAccess", new { area = "Egrants_Admin", active_id = 1, index_id = 2 }, null)&#0160;|&#0160;
         @Html.ActionLink("Add New", "To_Add", "EgrantsAccess", new { area = "Egrants_Admin" }, null)
+
+        @if (enableIcImpersonation && !string.IsNullOrWhiteSpace(activeImpersonationUserId))
+        {
+            <form method="post" action="@Url.Action("SetImpersonation", "EgrantsAccess")" style="display:inline; margin-left:12px;">
+                <input type="hidden" name="enableImpersonation" value="false" />
+                <input type="hidden" name="impersonationUserId" value="" />
+                <input type="hidden" name="selectedIc" value="" />
+                <input type="hidden" name="returnUrl" value="@($"{Context.Request.Path}{Context.Request.QueryString}")" />
+                <button type="submit" class="btn btn-warning btn-sm" title="Stop current impersonation">
+                    Stop Impersonation (@activeImpersonationUserId/@activeImpersonationIc)
+                </button>
+            </form>
+        }
     </div>
 
     @if (ViewBag.ReturnNotice != "")
@@ -235,7 +288,7 @@
                     <tr style="height:10px">
                         <td width="120"></td>
                         <td width="350"></td>
-                        <td width="100"></td>
+                        <td width="220"></td>
                         <td width="100"></td>
                         <td width="150"></td>
                     </tr>
@@ -268,6 +321,7 @@
                                     }
                                 }
                             </select>
+
                         </td>
                         <td>
                             <lable for="lblStatus"><b>Status:</b></lable>&#0160;

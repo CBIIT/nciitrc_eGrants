@@ -1,7 +1,24 @@
 ﻿@using Microsoft.AspNetCore.Http
 
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment HostEnvironment
+
 @{
     Layout = null;
+    var canActivateHeaderImpersonation = (Context.Session.GetInt32("position_id") ?? 0) >= 2;
+    var isImpersonationEnvironment = HostEnvironment.IsEnvironment("Local") || HostEnvironment.IsDevelopment() || HostEnvironment.IsEnvironment("Test");
+    var activeImpersonationUserId = Context.Session.GetString("ImpersonationUserId") ?? string.Empty;
+    var activeImpersonationIc = Context.Session.GetString("ImpersonationIc") ?? string.Empty;
+    var currentAuthenticatedUserId = eGrants.Common.EntraIdUserResolver.ResolveUserId(Context.User) ?? string.Empty;
+    var impersonationActorUserId = Context.Session.GetString("ImpersonationActorUserId") ?? string.Empty;
+    var canDeactivateAsActor = !string.IsNullOrWhiteSpace(activeImpersonationUserId)
+        && string.Equals(currentAuthenticatedUserId, impersonationActorUserId, StringComparison.OrdinalIgnoreCase);
+    var showActivateImpersonation = isImpersonationEnvironment
+        && canActivateHeaderImpersonation
+        && string.IsNullOrWhiteSpace(activeImpersonationUserId);
+    var showDeactivateImpersonation = isImpersonationEnvironment && canDeactivateAsActor;
+    var enableHeaderImpersonation = showActivateImpersonation || showDeactivateImpersonation;
+    var currentUserId = Context.Session.GetString("userid") ?? string.Empty;
+    var currentPathAndQuery = $"{Context.Request.Path}{Context.Request.QueryString}";
 
     // prod mode
     // string browserTimeout = "90 * 60 * 1000";   // Disabled 90-minute inactivity timeout
@@ -344,6 +361,37 @@
         <div class="col-lg-10" id="loginas" style="line-height: 1;">
             <p style="margin-top: 4px; margin-bottom: 0">Logged in as:<span id="loggedInUserName">@Context.Session.GetString("UserName")</span></p>
             <p style="margin-top: 4px; font-size: 16px;">Version:@Context.Session.GetString("Release")</p>
+
+            @if (enableHeaderImpersonation)
+            {
+                <div style="margin-top: 4px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    @if (showActivateImpersonation)
+                    {
+                        <form method="post" action="@Url.Action("SetImpersonation", "EgrantsAccess")" style="display: inline-flex; align-items: center; gap: 4px;">
+                            <input type="hidden" name="enableImpersonation" value="true" />
+                            <input type="hidden" name="returnUrl" value="@currentPathAndQuery" />
+                            <label for="hdrImpersonationUserId" style="margin-bottom: 0;">Impersonate User:</label>
+                            <input type="text" id="hdrImpersonationUserId" name="impersonationUserId" value="@(string.IsNullOrWhiteSpace(activeImpersonationUserId) ? currentUserId : activeImpersonationUserId)" style="width: 110px; height: 24px;" />
+                            <button type="submit" class="btn btn-warning btn-sm" style="padding: 0 8px; line-height: 1.2;">Activate</button>
+                        </form>
+                    }
+
+                    @if (showDeactivateImpersonation)
+                    {
+                        <form method="post" action="@Url.Action("SetImpersonation", "EgrantsAccess")" style="display: inline-flex; align-items: center; gap: 4px;">
+                            <input type="hidden" name="enableImpersonation" value="false" />
+                            <input type="hidden" name="impersonationUserId" value="" />
+                            <input type="hidden" name="returnUrl" value="@currentPathAndQuery" />
+                            <button type="submit" class="btn btn-secondary btn-sm" style="padding: 0 8px; line-height: 1.2;">Deactivate</button>
+                        </form>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(activeImpersonationUserId))
+                    {
+                        <span style="color: #b22222;">Active: @activeImpersonationUserId/@activeImpersonationIc</span>
+                    }
+                </div>
+            }
         </div>
         <!--- <p>Need help? Email to:<a href="mailto:egrantsissues@mail.nih.gov" title="Send email for asking help">egrantsissues@mail.nih.gov</a></p> -->
 
