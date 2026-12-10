@@ -598,6 +598,30 @@ app.Use(async (context, next) =>
             return;
         }
 
+        // Optional test impersonation: restricted to Local/Development/Test only.
+        var isImpersonationAllowedEnvironment = app.Environment.IsEnvironment("Local")
+            || app.Environment.IsDevelopment()
+            || app.Environment.IsEnvironment("Test");
+
+        var impersonationUserId = context.Session.GetString("ImpersonationUserId");
+        var impersonationIc = context.Session.GetString("ImpersonationIc");
+        var isImpersonating = isImpersonationAllowedEnvironment
+            && !string.IsNullOrWhiteSpace(impersonationUserId)
+            && !string.IsNullOrWhiteSpace(impersonationIc);
+
+        if (isImpersonating)
+        {
+            Log.Information(
+                "Impersonation active for request. ActorUserId={ActorUserId}, ImpersonationUserId={ImpersonationUserId}, ImpersonationIc={ImpersonationIc}, Path={Path}, TraceId={TraceId}",
+                userId,
+                impersonationUserId,
+                impersonationIc,
+                context.Request.Path,
+                context.TraceIdentifier);
+
+            userId = impersonationUserId.Trim().ToLowerInvariant();
+        }
+
         context.Session.SetString("userid", userId);
 
         // Earliest point the resolved user id is available in session for this request.
@@ -610,9 +634,8 @@ app.Use(async (context, next) =>
         // Determine IC (Institute/Org Code) - default to NCI
         var ic = eGrants.Common.EntraIdUserResolver.ResolveIc(context.User) ?? string.Empty;
 
-        // Apply OverrideIc when configured; otherwise fall back to the resolved/default IC
-        var overrideIc = builder.Configuration["AccessControl:OverrideIc"];
-        ic = eGrants.Common.EntraIdUserResolver.ApplyIcOverride(ic, overrideIc);
+        // Apply session impersonation IC (if present) in place of appsettings OverrideIc.
+        ic = eGrants.Common.EntraIdUserResolver.ApplyIcOverride(ic, impersonationIc);
 
         context.Session.SetString("ic", ic);
 
@@ -652,8 +675,8 @@ app.Use(async (context, next) =>
         foreach (var usr in users)
         {
             context.Session.SetString("Validation", usr.Validation ?? string.Empty);
-            context.Session.SetString("userid", usr.UserId ?? string.Empty);
-            context.Session.SetString("ic", usr.ic ?? string.Empty);
+            context.Session.SetString("userid", isImpersonating ? userId : (usr.UserId ?? string.Empty));
+            context.Session.SetString("ic", isImpersonating ? ic : (usr.ic ?? string.Empty));
             context.Session.SetString("home_ic", usr.ic ?? string.Empty);
             context.Session.SetInt32("Personid", usr.personID);
             context.Session.SetInt32("position_id", usr.positionID);
