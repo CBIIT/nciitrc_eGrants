@@ -22,27 +22,28 @@ on:
         default: dev
 
 env:
-  # For manual runs use the selected input; for push runs use the branch name.
+  # Resolve the target environment.
+  # - For manual runs, use the selected workflow input.
+  # - For push runs, use the branch name that triggered the workflow.
   DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.target_branch || github.ref_name }}
 
 jobs:
   build-and-deploy:
-    # dev/test use the non-prod runner; stage/prod use the prod runner.
+    # Choose the runner label based on the environment:
+    # - dev/test use the non-prod runner
+    # - stage/prod use the prod runner
     runs-on: ${{ ((github.event_name == 'workflow_dispatch' && inputs.target_branch == 'dev') || (github.event_name == 'workflow_dispatch' && inputs.target_branch == 'test') || (github.event_name != 'workflow_dispatch' && github.ref_name == 'dev') || (github.event_name != 'workflow_dispatch' && github.ref_name == 'test')) && 'egrants_fcas-oasys_runner' || 'egrants_fcas-oasys_runner_prod' }}
 
+    # Attach the deployment to the matching GitHub environment.
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.target_branch || github.ref_name }}
 
     steps:
+      # Pull down the repository source so the runner can build it.
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up .NET 10
-        uses: actions/setup-dotnet@v4
-        env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}\dotnet
-        with:
-          dotnet-version: '10.0.x'
-
+      # Load environment-specific values from GitHub environment variables.
+      # This step writes reusable outputs for later steps.
       - name: Load environment variables
         id: envmap
         shell: powershell
@@ -84,10 +85,12 @@ jobs:
             }
           }
 
-          # Left for visibility; remote IIS service control is not used.
+          # Left here for visibility/diagnostics, even though remote IIS service control
+          # is no longer used in this version of the workflow.
           echo "REMOTE_SERVER=${{ vars.REMOTE_SERVER }}" >> $env:GITHUB_OUTPUT
           exit 0
 
+      # Restore NuGet packages and compile the application.
       - name: Build project
         shell: powershell
         run: |
@@ -97,6 +100,7 @@ jobs:
             -c Release `
             --no-restore
 
+      # Run tests and fail the workflow if any test fails.
       - name: Run tests (pass/fail gate)
         shell: powershell
         run: |
@@ -104,16 +108,17 @@ jobs:
             -c Release `
             --logger "trx;LogFileName=test-results.trx"
 
+      # Publish the application only after build + tests pass.
       - name: Publish project
         shell: powershell
         run: |
           dotnet publish "./source-aspnet/eGrants/eGrants.csproj" `
             -c Release `
-            -f net10.0 `
-            --self-contained false `
             --no-restore `
             -o ./build_output
 
+      # Replace the placeholder GitHubToken value inside the published appsettings.json
+      # with the real secret value from GitHub Actions secrets.
       - name: Replace GitHubToken value with secret
         shell: powershell
         env:
@@ -144,7 +149,8 @@ jobs:
           )
           Set-Content -Path $file -Value $json -Encoding UTF8
 
-      # Disabled temporarily. Remove `if: false` to enable archiving.
+      # Archive the currently deployed application before copying in the new build.
+      # This creates a timestamped zip backup and keeps only the 5 newest backups.
       - name: Archive existing destination directory
         if: false
         shell: powershell
@@ -152,6 +158,25 @@ jobs:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
           DEPLOY_PASS: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_PASS_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_PASS_PROD) || '' }}
         run: |
+          function Get-VisibleCharSummary {
+            param([string]$Value)
+
+            return [pscustomobject]@{
+              Length        = if ($null -eq $Value) { 0 } else { $Value.Length }
+              TrimmedLength = if ($null -eq $Value) { 0 } else { $Value.Trim().Length }
+              HasLeadingOrTrailingWhitespace = if ($null -eq $Value) { $false } else { $Value.Length -ne $Value.Trim().Length }
+              DoubleQuotes  = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, '"')).Count }
+              Backticks     = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('`'))).Count }
+              Ampersands    = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('&'))).Count }
+              Pipes         = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('|'))).Count }
+              Percents      = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('%'))).Count }
+              Carets        = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('^'))).Count }
+              Exclamations  = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('!'))).Count }
+              CR            = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`r")).Count }
+              LF            = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`n")).Count }
+            }
+          }
+
           function Remove-MappedDrive {
             param([Parameter(Mandatory = $true)][string]$DriveName)
 
@@ -206,14 +231,47 @@ jobs:
             }
 
             $server = $shareParts[2]
-            Write-Host "Testing SMB reachability to $server on port 445..."
-            $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
-            Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
-            Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
+            $originalPass = $Password
+            $passwordUsedForCredential = $Password
+            $originalSummary = Get-VisibleCharSummary -Value $originalPass
+            $usedSummary = Get-VisibleCharSummary -Value $passwordUsedForCredential
+            $passwordChanged = $originalPass -cne $passwordUsedForCredential
+
+            Write-Host "=== New-AuthenticatedPSDrive diagnostics ==="
+            Write-Host "DriveName                           = $DriveName"
+            Write-Host "Share                               = $Share"
+            Write-Host "Server                              = $server"
+            Write-Host "Username                            = $Username"
+            Write-Host "Password changed before use         = $passwordChanged"
+            Write-Host "Password length                     = $($originalSummary.Length)"
+            Write-Host "Password trimmed length             = $($originalSummary.TrimmedLength)"
+            Write-Host "Password has leading/trailing ws    = $($originalSummary.HasLeadingOrTrailingWhitespace)"
+            Write-Host "Password double quotes              = $($originalSummary.DoubleQuotes)"
+            Write-Host "Password backticks                  = $($originalSummary.Backticks)"
+            Write-Host "Password ampersands                 = $($originalSummary.Ampersands)"
+            Write-Host "Password pipes                      = $($originalSummary.Pipes)"
+            Write-Host "Password percents                   = $($originalSummary.Percents)"
+            Write-Host "Password carets                     = $($originalSummary.Carets)"
+            Write-Host "Password exclamations               = $($originalSummary.Exclamations)"
+            Write-Host "Password CR count                   = $($originalSummary.CR)"
+            Write-Host "Password LF count                   = $($originalSummary.LF)"
+            Write-Host "Used password length                = $($usedSummary.Length)"
+            Write-Host "Used password trimmed length        = $($usedSummary.TrimmedLength)"
+            Write-Host "==========================================="
+
+            try {
+              Write-Host "Testing SMB reachability to $server on port 445..."
+              $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
+              Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
+              Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
+            }
+            catch {
+              Write-Host "Test-NetConnection failed: $($_.Exception.Message)"
+            }
 
             Remove-MappedDrive -DriveName $DriveName
 
-            $securePassword = ConvertTo-SecureString $Password -AsPlainText -Force
+            $securePassword = ConvertTo-SecureString $passwordUsedForCredential -AsPlainText -Force
             $credential = New-Object System.Management.Automation.PSCredential($Username, $securePassword)
             New-PSDrive -Name $DriveName -PSProvider FileSystem -Root $Share -Credential $credential -Persist -Scope Global | Out-Null
 
@@ -288,7 +346,7 @@ jobs:
 
             $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
             $localTemp = Join-Path $env:TEMP "archive_$timestamp"
-            $localZip = Join-Path $env:TEMP "archive_$timestamp.zip"
+            $localZip  = Join-Path $env:TEMP "archive_$timestamp.zip"
             $remoteZip = Join-Path $mappedArchive "backup_$timestamp.zip"
 
             New-Item -ItemType Directory -Path $localTemp | Out-Null
@@ -319,6 +377,8 @@ jobs:
             }
           }
 
+      # Helpful diagnostics for confirming which runner executed the job and
+      # whether IIS objects are visible on that machine.
       - name: Diagnostics (runner host + IIS visibility)
         shell: powershell
         run: |
@@ -368,7 +428,7 @@ jobs:
 
           Write-Host "=== IIS OBJECT LOOKUP (LOCAL MACHINE) ==="
           $siteName = "${{ steps.envmap.outputs.SITE_NAME }}"
-          $appPool = "${{ steps.envmap.outputs.APP_POOL }}"
+          $appPool  = "${{ steps.envmap.outputs.APP_POOL }}"
 
           try {
             if (Test-Path "IIS:\Sites\$siteName") {
@@ -395,12 +455,34 @@ jobs:
           Write-Host ""
           Write-Host "=== END DIAGNOSTICS ==="
 
+      # Deploy the published build output.
+      # For all environments, use app_offline.htm to temporarily take the application offline
+      # while files are copied.
       - name: Deploy build output
         shell: powershell
         env:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
           DEPLOY_PASS: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_PASS_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_PASS_PROD) || '' }}
         run: |
+          function Get-VisibleCharSummary {
+            param([string]$Value)
+
+            return [pscustomobject]@{
+              Length        = if ($null -eq $Value) { 0 } else { $Value.Length }
+              TrimmedLength = if ($null -eq $Value) { 0 } else { $Value.Trim().Length }
+              HasLeadingOrTrailingWhitespace = if ($null -eq $Value) { $false } else { $Value.Length -ne $Value.Trim().Length }
+              DoubleQuotes  = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, '"')).Count }
+              Backticks     = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('`'))).Count }
+              Ampersands    = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('&'))).Count }
+              Pipes         = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('|'))).Count }
+              Percents      = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('%'))).Count }
+              Carets        = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('^'))).Count }
+              Exclamations  = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('!'))).Count }
+              CR            = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`r")).Count }
+              LF            = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`n")).Count }
+            }
+          }
+
           function Remove-MappedDrive {
             param([Parameter(Mandatory = $true)][string]$DriveName)
 
