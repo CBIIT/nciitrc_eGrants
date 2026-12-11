@@ -144,31 +144,14 @@ jobs:
           )
           Set-Content -Path $file -Value $json -Encoding UTF8
 
+      # Disabled temporarily. Remove `if: false` to enable archiving.
       - name: Archive existing destination directory
+        if: false
         shell: powershell
         env:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
           DEPLOY_PASS: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_PASS_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_PASS_PROD) || '' }}
         run: |
-          function Get-VisibleCharSummary {
-            param([string]$Value)
-
-            return [pscustomobject]@{
-              Length = if ($null -eq $Value) { 0 } else { $Value.Length }
-              TrimmedLength = if ($null -eq $Value) { 0 } else { $Value.Trim().Length }
-              HasLeadingOrTrailingWhitespace = if ($null -eq $Value) { $false } else { $Value.Length -ne $Value.Trim().Length }
-              DoubleQuotes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, '"')).Count }
-              Backticks = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('`'))).Count }
-              Ampersands = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('&'))).Count }
-              Pipes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('|'))).Count }
-              Percents = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('%'))).Count }
-              Carets = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('^'))).Count }
-              Exclamations = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('!'))).Count }
-              CR = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`r")).Count }
-              LF = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`n")).Count }
-            }
-          }
-
           function Remove-MappedDrive {
             param([Parameter(Mandatory = $true)][string]$DriveName)
 
@@ -223,47 +206,14 @@ jobs:
             }
 
             $server = $shareParts[2]
-            $originalPass = $Password
-            $passwordUsedForCredential = $Password
-            $originalSummary = Get-VisibleCharSummary -Value $originalPass
-            $usedSummary = Get-VisibleCharSummary -Value $passwordUsedForCredential
-            $passwordChanged = $originalPass -cne $passwordUsedForCredential
-
-            Write-Host "=== New-AuthenticatedPSDrive diagnostics ==="
-            Write-Host "DriveName                           = $DriveName"
-            Write-Host "Share                               = $Share"
-            Write-Host "Server                              = $server"
-            Write-Host "Username                            = $Username"
-            Write-Host "Password changed before use         = $passwordChanged"
-            Write-Host "Password length                     = $($originalSummary.Length)"
-            Write-Host "Password trimmed length             = $($originalSummary.TrimmedLength)"
-            Write-Host "Password has leading/trailing ws    = $($originalSummary.HasLeadingOrTrailingWhitespace)"
-            Write-Host "Password double quotes              = $($originalSummary.DoubleQuotes)"
-            Write-Host "Password backticks                  = $($originalSummary.Backticks)"
-            Write-Host "Password ampersands                 = $($originalSummary.Ampersands)"
-            Write-Host "Password pipes                      = $($originalSummary.Pipes)"
-            Write-Host "Password percents                   = $($originalSummary.Percents)"
-            Write-Host "Password carets                     = $($originalSummary.Carets)"
-            Write-Host "Password exclamations               = $($originalSummary.Exclamations)"
-            Write-Host "Password CR count                   = $($originalSummary.CR)"
-            Write-Host "Password LF count                   = $($originalSummary.LF)"
-            Write-Host "Used password length                = $($usedSummary.Length)"
-            Write-Host "Used password trimmed length        = $($usedSummary.TrimmedLength)"
-            Write-Host "==========================================="
-
-            try {
-              Write-Host "Testing SMB reachability to $server on port 445..."
-              $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
-              Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
-              Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
-            }
-            catch {
-              Write-Host "Test-NetConnection failed: $($_.Exception.Message)"
-            }
+            Write-Host "Testing SMB reachability to $server on port 445..."
+            $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
+            Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
+            Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
 
             Remove-MappedDrive -DriveName $DriveName
 
-            $securePassword = ConvertTo-SecureString $passwordUsedForCredential -AsPlainText -Force
+            $securePassword = ConvertTo-SecureString $Password -AsPlainText -Force
             $credential = New-Object System.Management.Automation.PSCredential($Username, $securePassword)
             New-PSDrive -Name $DriveName -PSProvider FileSystem -Root $Share -Credential $credential -Persist -Scope Global | Out-Null
 
@@ -451,25 +401,6 @@ jobs:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
           DEPLOY_PASS: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_PASS_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_PASS_PROD) || '' }}
         run: |
-          function Get-VisibleCharSummary {
-            param([string]$Value)
-
-            return [pscustomobject]@{
-              Length = if ($null -eq $Value) { 0 } else { $Value.Length }
-              TrimmedLength = if ($null -eq $Value) { 0 } else { $Value.Trim().Length }
-              HasLeadingOrTrailingWhitespace = if ($null -eq $Value) { $false } else { $Value.Length -ne $Value.Trim().Length }
-              DoubleQuotes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, '"')).Count }
-              Backticks = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('`'))).Count }
-              Ampersands = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('&'))).Count }
-              Pipes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('|'))).Count }
-              Percents = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('%'))).Count }
-              Carets = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('^'))).Count }
-              Exclamations = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('!'))).Count }
-              CR = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`r")).Count }
-              LF = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`n")).Count }
-            }
-          }
-
           function Remove-MappedDrive {
             param([Parameter(Mandatory = $true)][string]$DriveName)
 
