@@ -152,7 +152,6 @@ jobs:
       # Archive the currently deployed application before copying in the new build.
       # This creates a timestamped zip backup and keeps only the 5 newest backups.
       - name: Archive existing destination directory
-        if: false
         shell: powershell
         env:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
