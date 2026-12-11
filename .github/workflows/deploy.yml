@@ -22,19 +22,14 @@ on:
         default: dev
 
 env:
-  # Resolve the target environment.
-  # - For manual runs, use the selected workflow input.
-  # - For push runs, use the branch name that triggered the workflow.
+  # For manual runs use the selected input; for push runs use the branch name.
   DEPLOY_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.target_branch || github.ref_name }}
 
 jobs:
   build-and-deploy:
-    # Choose the runner label based on the environment:
-    # - dev/test use the non-prod runner
-    # - stage/prod use the prod runner
+    # dev/test use the non-prod runner; stage/prod use the prod runner.
     runs-on: ${{ ((github.event_name == 'workflow_dispatch' && inputs.target_branch == 'dev') || (github.event_name == 'workflow_dispatch' && inputs.target_branch == 'test') || (github.event_name != 'workflow_dispatch' && github.ref_name == 'dev') || (github.event_name != 'workflow_dispatch' && github.ref_name == 'test')) && 'egrants_fcas-oasys_runner' || 'egrants_fcas-oasys_runner_prod' }}
 
-    # Attach the deployment to the matching GitHub environment.
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.target_branch || github.ref_name }}
 
     steps:
@@ -43,10 +38,11 @@ jobs:
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}\dotnet
         with:
           dotnet-version: '10.0.x'
 
-      # Load environment-specific values from GitHub environment variables.
       - name: Load environment variables
         id: envmap
         shell: powershell
@@ -88,10 +84,10 @@ jobs:
             }
           }
 
+          # Left for visibility; remote IIS service control is not used.
           echo "REMOTE_SERVER=${{ vars.REMOTE_SERVER }}" >> $env:GITHUB_OUTPUT
           exit 0
 
-      # Restore NuGet packages and compile the application.
       - name: Build project
         shell: powershell
         run: |
@@ -101,7 +97,6 @@ jobs:
             -c Release `
             --no-restore
 
-      # Run tests and fail the workflow if any test fails.
       - name: Run tests (pass/fail gate)
         shell: powershell
         run: |
@@ -109,7 +104,6 @@ jobs:
             -c Release `
             --logger "trx;LogFileName=test-results.trx"
 
-      # Publish the application only after build and tests pass.
       - name: Publish project
         shell: powershell
         run: |
@@ -120,7 +114,6 @@ jobs:
             --no-restore `
             -o ./build_output
 
-      # Replace the placeholder GitHubToken value in the published appsettings.json.
       - name: Replace GitHubToken value with secret
         shell: powershell
         env:
@@ -151,13 +144,31 @@ jobs:
           )
           Set-Content -Path $file -Value $json -Encoding UTF8
 
-      # Archive the currently deployed application before copying in the new build.
       - name: Archive existing destination directory
         shell: powershell
         env:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
           DEPLOY_PASS: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_PASS_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_PASS_PROD) || '' }}
         run: |
+          function Get-VisibleCharSummary {
+            param([string]$Value)
+
+            return [pscustomobject]@{
+              Length = if ($null -eq $Value) { 0 } else { $Value.Length }
+              TrimmedLength = if ($null -eq $Value) { 0 } else { $Value.Trim().Length }
+              HasLeadingOrTrailingWhitespace = if ($null -eq $Value) { $false } else { $Value.Length -ne $Value.Trim().Length }
+              DoubleQuotes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, '"')).Count }
+              Backticks = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('`'))).Count }
+              Ampersands = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('&'))).Count }
+              Pipes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('|'))).Count }
+              Percents = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('%'))).Count }
+              Carets = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('^'))).Count }
+              Exclamations = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('!'))).Count }
+              CR = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`r")).Count }
+              LF = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`n")).Count }
+            }
+          }
+
           function Remove-MappedDrive {
             param([Parameter(Mandatory = $true)][string]$DriveName)
 
@@ -212,14 +223,47 @@ jobs:
             }
 
             $server = $shareParts[2]
-            Write-Host "Testing SMB reachability to $server on port 445..."
-            $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
-            Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
-            Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
+            $originalPass = $Password
+            $passwordUsedForCredential = $Password
+            $originalSummary = Get-VisibleCharSummary -Value $originalPass
+            $usedSummary = Get-VisibleCharSummary -Value $passwordUsedForCredential
+            $passwordChanged = $originalPass -cne $passwordUsedForCredential
+
+            Write-Host "=== New-AuthenticatedPSDrive diagnostics ==="
+            Write-Host "DriveName                           = $DriveName"
+            Write-Host "Share                               = $Share"
+            Write-Host "Server                              = $server"
+            Write-Host "Username                            = $Username"
+            Write-Host "Password changed before use         = $passwordChanged"
+            Write-Host "Password length                     = $($originalSummary.Length)"
+            Write-Host "Password trimmed length             = $($originalSummary.TrimmedLength)"
+            Write-Host "Password has leading/trailing ws    = $($originalSummary.HasLeadingOrTrailingWhitespace)"
+            Write-Host "Password double quotes              = $($originalSummary.DoubleQuotes)"
+            Write-Host "Password backticks                  = $($originalSummary.Backticks)"
+            Write-Host "Password ampersands                 = $($originalSummary.Ampersands)"
+            Write-Host "Password pipes                      = $($originalSummary.Pipes)"
+            Write-Host "Password percents                   = $($originalSummary.Percents)"
+            Write-Host "Password carets                     = $($originalSummary.Carets)"
+            Write-Host "Password exclamations               = $($originalSummary.Exclamations)"
+            Write-Host "Password CR count                   = $($originalSummary.CR)"
+            Write-Host "Password LF count                   = $($originalSummary.LF)"
+            Write-Host "Used password length                = $($usedSummary.Length)"
+            Write-Host "Used password trimmed length        = $($usedSummary.TrimmedLength)"
+            Write-Host "==========================================="
+
+            try {
+              Write-Host "Testing SMB reachability to $server on port 445..."
+              $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
+              Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
+              Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
+            }
+            catch {
+              Write-Host "Test-NetConnection failed: $($_.Exception.Message)"
+            }
 
             Remove-MappedDrive -DriveName $DriveName
 
-            $securePassword = ConvertTo-SecureString $Password -AsPlainText -Force
+            $securePassword = ConvertTo-SecureString $passwordUsedForCredential -AsPlainText -Force
             $credential = New-Object System.Management.Automation.PSCredential($Username, $securePassword)
             New-PSDrive -Name $DriveName -PSProvider FileSystem -Root $Share -Credential $credential -Persist -Scope Global | Out-Null
 
@@ -325,7 +369,6 @@ jobs:
             }
           }
 
-      # Diagnostics for confirming which runner executed the job and IIS visibility.
       - name: Diagnostics (runner host + IIS visibility)
         shell: powershell
         run: |
@@ -402,13 +445,31 @@ jobs:
           Write-Host ""
           Write-Host "=== END DIAGNOSTICS ==="
 
-      # Deploy the published build output.
       - name: Deploy build output
         shell: powershell
         env:
           DEPLOY_USER: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_USER_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_USER_PROD) || '' }}
           DEPLOY_PASS: ${{ env.DEPLOY_ENV == 'test' && secrets.DEPLOY_PASS_TEST || (env.DEPLOY_ENV == 'prod' && secrets.DEPLOY_PASS_PROD) || '' }}
         run: |
+          function Get-VisibleCharSummary {
+            param([string]$Value)
+
+            return [pscustomobject]@{
+              Length = if ($null -eq $Value) { 0 } else { $Value.Length }
+              TrimmedLength = if ($null -eq $Value) { 0 } else { $Value.Trim().Length }
+              HasLeadingOrTrailingWhitespace = if ($null -eq $Value) { $false } else { $Value.Length -ne $Value.Trim().Length }
+              DoubleQuotes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, '"')).Count }
+              Backticks = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('`'))).Count }
+              Ampersands = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('&'))).Count }
+              Pipes = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('|'))).Count }
+              Percents = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('%'))).Count }
+              Carets = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('^'))).Count }
+              Exclamations = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, [regex]::Escape('!'))).Count }
+              CR = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`r")).Count }
+              LF = if ($null -eq $Value) { 0 } else { ([regex]::Matches($Value, "`n")).Count }
+            }
+          }
+
           function Remove-MappedDrive {
             param([Parameter(Mandatory = $true)][string]$DriveName)
 
@@ -423,4 +484,171 @@ jobs:
             }
 
             try {
-              $output = & net.exe use "${DriveName}:" /
+              $output = & net.exe use "${DriveName}:" /delete /y 2>&1
+              if ($output) {
+                $output | ForEach-Object { Write-Host $_ }
+              }
+            }
+            catch {
+              Write-Host "net use cleanup warning for ${DriveName}: $($_.Exception.Message)"
+            }
+          }
+
+          function New-AuthenticatedPSDrive {
+            param(
+              [Parameter(Mandatory = $true)][string]$DriveName,
+              [Parameter(Mandatory = $true)][string]$Share,
+              [Parameter(Mandatory = $true)][string]$Username,
+              [Parameter(Mandatory = $true)][string]$Password
+            )
+
+            if ([string]::IsNullOrWhiteSpace($DriveName)) {
+              throw "DriveName is empty."
+            }
+            if ([string]::IsNullOrWhiteSpace($Share)) {
+              throw "Share is empty."
+            }
+            if ([string]::IsNullOrWhiteSpace($Username)) {
+              throw "Username is empty."
+            }
+            if ([string]::IsNullOrWhiteSpace($Password)) {
+              throw "Password is empty."
+            }
+            if (-not $Share.StartsWith('\\')) {
+              throw "Share must be a UNC path. Actual value: $Share"
+            }
+
+            $shareParts = $Share -split '\\'
+            if ($shareParts.Length -lt 4) {
+              throw "Share is not a valid UNC path: $Share"
+            }
+
+            $server = $shareParts[2]
+            $originalPass = $Password
+            $passwordUsedForCredential = $Password
+            $originalSummary = Get-VisibleCharSummary -Value $originalPass
+            $usedSummary = Get-VisibleCharSummary -Value $passwordUsedForCredential
+            $passwordChanged = $originalPass -cne $passwordUsedForCredential
+
+            Write-Host "=== New-AuthenticatedPSDrive diagnostics ==="
+            Write-Host "DriveName                           = $DriveName"
+            Write-Host "Share                               = $Share"
+            Write-Host "Server                              = $server"
+            Write-Host "Username                            = $Username"
+            Write-Host "Password changed before use         = $passwordChanged"
+            Write-Host "Password length                     = $($originalSummary.Length)"
+            Write-Host "Password trimmed length             = $($originalSummary.TrimmedLength)"
+            Write-Host "Password has leading/trailing ws    = $($originalSummary.HasLeadingOrTrailingWhitespace)"
+            Write-Host "Password double quotes              = $($originalSummary.DoubleQuotes)"
+            Write-Host "Password backticks                  = $($originalSummary.Backticks)"
+            Write-Host "Password ampersands                 = $($originalSummary.Ampersands)"
+            Write-Host "Password pipes                      = $($originalSummary.Pipes)"
+            Write-Host "Password percents                   = $($originalSummary.Percents)"
+            Write-Host "Password carets                     = $($originalSummary.Carets)"
+            Write-Host "Password exclamations               = $($originalSummary.Exclamations)"
+            Write-Host "Password CR count                   = $($originalSummary.CR)"
+            Write-Host "Password LF count                   = $($originalSummary.LF)"
+            Write-Host "Used password length                = $($usedSummary.Length)"
+            Write-Host "Used password trimmed length        = $($usedSummary.TrimmedLength)"
+            Write-Host "==========================================="
+
+            try {
+              Write-Host "Testing SMB reachability to $server on port 445..."
+              $tnc = Test-NetConnection $server -Port 445 -WarningAction SilentlyContinue
+              Write-Host "TcpTestSucceeded = $($tnc.TcpTestSucceeded)"
+              Write-Host "RemoteAddress    = $($tnc.RemoteAddress)"
+            }
+            catch {
+              Write-Host "Test-NetConnection failed: $($_.Exception.Message)"
+            }
+
+            Remove-MappedDrive -DriveName $DriveName
+
+            $securePassword = ConvertTo-SecureString $passwordUsedForCredential -AsPlainText -Force
+            $credential = New-Object System.Management.Automation.PSCredential($Username, $securePassword)
+            New-PSDrive -Name $DriveName -PSProvider FileSystem -Root $Share -Credential $credential -Persist -Scope Global | Out-Null
+
+            $mappedPath = "${DriveName}:"
+            if (-not (Test-Path $mappedPath)) {
+              throw "Mapped drive was created but is not reachable: $mappedPath"
+            }
+
+            Write-Host "Mapped $Share to $mappedPath successfully."
+          }
+
+          $branch = '${{ env.DEPLOY_ENV }}'
+          $source = "$(Get-Location)\build_output"
+          $destination = '${{ steps.envmap.outputs.DEST_PATH }}'
+          $deployUser = $env:DEPLOY_USER
+          $deployPass = $env:DEPLOY_PASS
+
+          $destDrive = 'Z'
+          $appOffline = $null
+
+          try {
+            if ($branch -eq 'test' -or $branch -eq 'prod') {
+              Write-Host 'Mapping deployment share using PowerShell credential-based PSDrives...'
+
+              if ([string]::IsNullOrWhiteSpace($deployUser) -or [string]::IsNullOrWhiteSpace($deployPass)) {
+                throw "DEPLOY_USER or DEPLOY_PASS is missing."
+              }
+
+              if (-not $destination.StartsWith('\\')) {
+                throw "DEST_PATH must be a UNC path for test/prod."
+              }
+
+              $destParts = $destination -split '\\'
+              if ($destParts.Length -lt 4) {
+                throw "DEST_PATH is not a valid UNC path: $destination"
+              }
+
+              $destShareRoot = '\\' + $destParts[2] + '\' + $destParts[3]
+              Write-Host "Destination share root: $destShareRoot"
+
+              New-AuthenticatedPSDrive -DriveName $destDrive -Share $destShareRoot -Username $deployUser -Password $deployPass
+              $mappedDest = $destination.Replace($destShareRoot, "${destDrive}:")
+            }
+            else {
+              $mappedDest = $destination
+            }
+
+            Write-Host "Deploying from: $source"
+            Write-Host "Deploying to:   $mappedDest"
+
+            if (-not (Test-Path $mappedDest)) {
+              throw "Destination path not reachable: $mappedDest"
+            }
+
+            $appOffline = Join-Path $mappedDest "app_offline.htm"
+
+            @"
+          <html>
+            <body>
+              <h1>Temporarily unavailable</h1>
+              <p>The application is currently being updated. Please try again in a few minutes.</p>
+            </body>
+          </html>
+          "@ | Set-Content -Path $appOffline -Encoding UTF8
+
+            Write-Host "Created app_offline.htm at $appOffline"
+            Start-Sleep -Seconds 3
+
+            robocopy $source $mappedDest /MIR /XF web.config app_offline.htm
+
+            if ($LASTEXITCODE -ge 8) {
+              throw "Robocopy deployment failed."
+            }
+
+            Write-Host "Deployment copy completed successfully."
+            exit 0
+          }
+          finally {
+            if ($appOffline -and (Test-Path $appOffline)) {
+              Remove-Item -Path $appOffline -Force -ErrorAction SilentlyContinue
+              Write-Host "Removed app_offline.htm"
+            }
+
+            if ($branch -eq 'test' -or $branch -eq 'prod') {
+              Remove-MappedDrive -DriveName $destDrive
+            }
+          }
