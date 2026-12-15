@@ -1,5 +1,6 @@
 using eGrants.Common;
 using eGrants.DAL;
+using eGrants.Models;
 using eGrants.Repositories;
 using eGrants.Repositories.Interfaces;
 using eGrants.Services;
@@ -178,6 +179,16 @@ builder.Services.AddScoped<IApplDestructedService, ApplDestructedService>();
 builder.Services.AddScoped<ISupplementService, SupplementService>();
 builder.Services.AddScoped<IEgrantsFundingService, EgrantsFundingService>();
 builder.Services.AddScoped<IApplService, ApplService>();
+
+// eRA Grant Folder push queue / scheduled processing
+builder.Services.Configure<EraGrantFolderPushOptions>(builder.Configuration.GetSection("EraGrantFolderPush"));
+builder.Services.AddHttpClient("EraGrantFolderPush", (serviceProvider, client) =>
+{
+    var options = serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<EraGrantFolderPushOptions>>().Value;
+    client.Timeout = TimeSpan.FromSeconds(Math.Max(10, options.TimeoutSeconds));
+});
+builder.Services.AddScoped<IEraGrantFolderPushService, EraGrantFolderPushService>();
+builder.Services.AddHostedService<EraGrantFolderPushWorker>();
 
 // Session configuration
 builder.Services.AddDistributedMemoryCache(); // Required for session

@@ -156,13 +156,13 @@ Management of institutional (organization-level) files.
 
 ### Administration
 
-- **Access management** (`EgrantsAccessController`) – manage user access and
+- **Access management** (`EgrantsAccessController`) â€“ manage user access and
   acceptance workflows.
-- **Category editing** (`CategoryEditController`) – maintain document categories
+- **Category editing** (`CategoryEditController`) â€“ maintain document categories
   and sub-categories.
-- **Flag maintenance** (`FlagMaintenanceController`) – search, set up, and remove
+- **Flag maintenance** (`FlagMaintenanceController`) â€“ search, set up, and remove
   application/grant flags by flag type, admin code, and serial number.
-- **Admin hub** (`AdminController`) – administrative landing and menu.
+- **Admin hub** (`AdminController`) â€“ administrative landing and menu.
 
 ### Reporting (`DocTransactionReportController`, `SystemReportController`, `GPMATWorkReportController`)
 
@@ -172,9 +172,9 @@ Management of institutional (organization-level) files.
 
 ### Integrations
 
-- **IMPAC II / eRA** – retrieval of IMPAC documents and eRA-based data, using the
+- **IMPAC II / eRA** â€“ retrieval of IMPAC documents and eRA-based data, using the
   configured eRA URL base and client certificate.
-- **GitHub (Octokit)** – latest release/version lookup surfaced in the UI.
+- **GitHub (Octokit)** â€“ latest release/version lookup surfaced in the UI.
 
 ## Prerequisites
 
@@ -207,12 +207,12 @@ control.
 
 Other notable configuration sections:
 
-- `ConnectionStrings:DefaultConnection` – SQL Server connection string
-- `AzureAd` – Entra ID instance, tenant, client ID, and callback path
-- `AccessControl:OverrideIc` – optional IC override for testing/pilot scenarios
-- `HiddenProfiles` – array of institution/profile names to hide from the Admin
+- `ConnectionStrings:DefaultConnection` â€“ SQL Server connection string
+- `AzureAd` â€“ Entra ID instance, tenant, client ID, and callback path
+- `AccessControl:OverrideIc` â€“ optional IC override for testing/pilot scenarios
+- `HiddenProfiles` â€“ array of institution/profile names to hide from the Admin
   access-control institution dropdowns (for example `[ "NCMHD" ]`)
-- `Serilog` – Console, rolling File, and Email logging sinks
+- `Serilog` â€“ Console, rolling File, and Email logging sinks
 
 > When running in `Local`/`Development`, Serilog error-notification emails are
 > redirected to the current developer (`<username>@mail.nih.gov`) instead of the
@@ -285,7 +285,7 @@ Serilog writes to:
 
 - **Console**
 - **Rolling file** at `C:\Logs\log-<date>.txt`
-- **Email** – error-level notifications sent to the eGrants dev distribution list
+- **Email** â€“ error-level notifications sent to the eGrants dev distribution list
 
 Serilog self-diagnostics are written to `serilog-selflog.txt` in the application
 base directory to troubleshoot sink/configuration issues.
@@ -309,4 +309,4 @@ base directory to troubleshoot sink/configuration issues.
 This software is subject to the NIH Software License. See the
 [NIH Guidelines for Releasing Research Software](https://ncihub.org/resources/899/download/Guidelines_for_Releasing_Research_Software_04062015.pdf).
 
-© National Institutes of Health / National Cancer Institute
+Â© National Institutes of Health / National Cancer Institute
