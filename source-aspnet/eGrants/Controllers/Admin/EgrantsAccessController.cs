@@ -36,12 +36,16 @@
 #region
 
 using System;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 using eGrants.Models;
+using eGrants.Common;
 using eGrants.Repositories.Interfaces;
 using eGrants.Services.Interfaces;
 using System.Xml.Serialization;
+using Serilog;
 
 #endregion
 
@@ -56,13 +60,22 @@ namespace eGrants.Controllers.Admin
         private readonly ICommonService _commonService;
         private readonly ISessionInfoService _sessionInfoService;
         private readonly IEgrantsAccessService _egrantsAccessService;
+        private readonly IWebHostEnvironment _environment;
+        private readonly EgrantsCommon _egrantsCommon;
+
+        private const string ImpersonationUserIdSessionKey = "ImpersonationUserId";
+        private const string ImpersonationIcSessionKey = "ImpersonationIc";
+        private const string ImpersonationActorUserIdSessionKey = "ImpersonationActorUserId";
+
         public EgrantsAccessController(ICommonService commonService, ICommonRepository commonRepository, 
-            ISessionInfoService sessionInfoService, IEgrantsAccessService egrantsAccessService)
+            ISessionInfoService sessionInfoService, IEgrantsAccessService egrantsAccessService, IWebHostEnvironment environment, EgrantsCommon egrantsCommon)
         {
             _commonRepository = commonRepository;
             _commonService = commonService;
             _sessionInfoService = sessionInfoService;
             _egrantsAccessService = egrantsAccessService;
+            _environment = environment;
+            _egrantsCommon = egrantsCommon;
         }
 
         /// <summary>
@@ -195,6 +208,7 @@ namespace eGrants.Controllers.Admin
 
             // Load Coordinators
             ViewBag.Coordinators = _commonService.LoadCoordinators();
+            ViewBag.EnableImpersonation = IsImpersonationAllowed();
 
             // load user data 
             ViewBag.User = _egrantsAccessService.LoadUsers(
@@ -247,6 +261,7 @@ namespace eGrants.Controllers.Admin
 
             // Load Coordinators
             ViewBag.Coordinators = _commonService.LoadCoordinators();
+            ViewBag.EnableImpersonation = IsImpersonationAllowed();
 
             // Load user data
             ViewBag.User = null;
@@ -340,9 +355,13 @@ namespace eGrants.Controllers.Admin
             int position_id = 0,
             int coordinator_id = 0,
             int is_coordinator = 0,
-            string end_date = "")
+            string end_date = "",
+            bool applyImpersonationAfterUpdate = false,
+            bool enableImpersonation = false,
+            string impersonationUserId = "",
+            string impersonationIc = "")
         {
-            var sessionInfo = _sessionInfoService.GetSessionInfo(HttpContext.Session);            
+            var sessionInfo = _sessionInfoService.GetSessionInfo(HttpContext.Session);
             // load admin menu list
             ViewBag.AdminMenu = _commonRepository.LoadAdminMenus(sessionInfo.UserId);
 
@@ -379,6 +398,58 @@ namespace eGrants.Controllers.Admin
             // user data has been updated
             if (return_notice == "done")
             {
+                if (applyImpersonationAfterUpdate)
+                {
+                    if (!IsImpersonationAllowed())
+                    {
+                        Log.Warning(
+                            "Impersonation toggle denied. ActorUserId={ActorUserId}, ActorPositionId={ActorPositionId}, Environment={Environment}, Path={Path}",
+                            sessionInfo.UserId,
+                            HttpContext.Session.GetInt32("position_id") ?? 0,
+                            _environment.EnvironmentName,
+                            HttpContext.Request.Path);
+
+                        return Forbid();
+                    }
+
+                    if (enableImpersonation)
+                    {
+                        var normalizedUserId = (string.IsNullOrWhiteSpace(impersonationUserId) ? login_id : impersonationUserId).Trim().ToLowerInvariant();
+                        var normalizedIc = (impersonationIc ?? string.Empty).Trim().ToUpperInvariant();
+
+                        HttpContext.Session.SetString(ImpersonationUserIdSessionKey, normalizedUserId);
+                        HttpContext.Session.SetString(ImpersonationIcSessionKey, normalizedIc);
+
+                        Log.Information(
+                            "Impersonation enabled. ActorUserId={ActorUserId}, TargetUserId={TargetUserId}, TargetIc={TargetIc}, Environment={Environment}, Path={Path}",
+                            sessionInfo.UserId,
+                            normalizedUserId,
+                            normalizedIc,
+                            _environment.EnvironmentName,
+                            HttpContext.Request.Path);
+                    }
+                    else
+                    {
+                        var previousUserId = HttpContext.Session.GetString(ImpersonationUserIdSessionKey);
+                        var previousIc = HttpContext.Session.GetString(ImpersonationIcSessionKey);
+
+                        HttpContext.Session.Remove(ImpersonationUserIdSessionKey);
+                        HttpContext.Session.Remove(ImpersonationIcSessionKey);
+
+                        Log.Information(
+                            "Impersonation cleared. ActorUserId={ActorUserId}, PreviousTargetUserId={PreviousTargetUserId}, PreviousTargetIc={PreviousTargetIc}, Environment={Environment}, Path={Path}",
+                            sessionInfo.UserId,
+                            previousUserId,
+                            previousIc,
+                            _environment.EnvironmentName,
+                            HttpContext.Request.Path);
+                    }
+
+                    HttpContext.Session.Remove("userid");
+                    HttpContext.Session.Remove("ic");
+                    return Redirect("/");
+                }
+
                 // get the first letter from last name
                 var first_letter = last_name.Substring(0, 1);
                 ViewBag.FirstLetter = first_letter;
@@ -399,6 +470,7 @@ namespace eGrants.Controllers.Admin
 
             // Load Coordinators
             ViewBag.Coordinators = _commonService.LoadCoordinators();
+            ViewBag.EnableImpersonation = IsImpersonationAllowed();
 
             // load user data 
             ViewBag.User = _egrantsAccessService.LoadUsers(
@@ -428,6 +500,102 @@ namespace eGrants.Controllers.Admin
                 sessionInfo.UserId);
 
             return View("~/Views/Admin/EgrantsAccessUpdate.cshtml");
+        }
+
+        [HttpPost]
+        public IActionResult SetImpersonation(string impersonationUserId, string selectedIc, bool enableImpersonation, string returnUrl = "/")
+        {
+            var sessionInfo = _sessionInfoService.GetSessionInfo(HttpContext.Session);
+            var actorUserId = EntraIdUserResolver.ResolveUserId(HttpContext.User) ?? string.Empty;
+            var hasActiveImpersonation = !string.IsNullOrWhiteSpace(HttpContext.Session.GetString(ImpersonationUserIdSessionKey));
+            var impersonationActorUserId = HttpContext.Session.GetString(ImpersonationActorUserIdSessionKey) ?? string.Empty;
+            var canClearActiveImpersonation = !enableImpersonation
+                && hasActiveImpersonation
+                && !string.IsNullOrWhiteSpace(impersonationActorUserId)
+                && string.Equals(actorUserId, impersonationActorUserId, StringComparison.OrdinalIgnoreCase);
+
+            if (!IsImpersonationAllowed() && !canClearActiveImpersonation)
+            {
+                Log.Warning(
+                    "Impersonation denied. ActorUserId={ActorUserId}, PositionId={PositionId}, Environment={Environment}, Path={Path}",
+                    actorUserId,
+                    HttpContext.Session.GetInt32("position_id") ?? 0,
+                    _environment.EnvironmentName,
+                    HttpContext.Request.Path);
+
+                return Forbid();
+            }
+
+            if (enableImpersonation)
+            {
+                var targetUserId = (impersonationUserId ?? string.Empty).Trim().ToLowerInvariant();
+                if (string.IsNullOrWhiteSpace(targetUserId))
+                {
+                    return BadRequest("Impersonation user id is required.");
+                }
+
+                var resolvedIc = _egrantsCommon.GetUserIcByUserId(targetUserId);
+                if (string.IsNullOrWhiteSpace(resolvedIc))
+                {
+                    Log.Warning(
+                        "Impersonation rejected: target user has no resolvable IC. ActorUserId={ActorUserId}, TargetUserId={TargetUserId}, Path={Path}",
+                        actorUserId,
+                        targetUserId,
+                        HttpContext.Request.Path);
+
+                    return BadRequest("Unable to resolve IC from target user's admin record.");
+                }
+
+                HttpContext.Session.SetString(ImpersonationUserIdSessionKey, targetUserId);
+                HttpContext.Session.SetString(ImpersonationIcSessionKey, resolvedIc);
+                HttpContext.Session.SetString(ImpersonationActorUserIdSessionKey, actorUserId);
+
+                Log.Information(
+                    "Impersonation enabled. ActorUserId={ActorUserId}, TargetUserId={TargetUserId}, TargetIc={TargetIc}, Environment={Environment}",
+                    sessionInfo.UserId,
+                    targetUserId,
+                    resolvedIc,
+                    _environment.EnvironmentName);
+            }
+            else
+            {
+                var oldTargetUser = HttpContext.Session.GetString(ImpersonationUserIdSessionKey);
+                var oldTargetIc = HttpContext.Session.GetString(ImpersonationIcSessionKey);
+                var previousActorUser = HttpContext.Session.GetString(ImpersonationActorUserIdSessionKey);
+
+                HttpContext.Session.Remove(ImpersonationUserIdSessionKey);
+                HttpContext.Session.Remove(ImpersonationIcSessionKey);
+                HttpContext.Session.Remove(ImpersonationActorUserIdSessionKey);
+
+                Log.Information(
+                    "Impersonation cleared. ActorUserId={ActorUserId}, PreviousTargetUserId={PreviousTargetUserId}, PreviousTargetIc={PreviousTargetIc}, PreviousActorUserId={PreviousActorUserId}, Environment={Environment}",
+                    actorUserId,
+                    oldTargetUser,
+                    oldTargetIc,
+                    previousActorUser,
+                    _environment.EnvironmentName);
+            }
+
+            // force next request to rebuild session identity from current impersonation state
+            HttpContext.Session.Remove("userid");
+            HttpContext.Session.Remove("ic");
+
+            if (string.IsNullOrWhiteSpace(returnUrl) || !Url.IsLocalUrl(returnUrl))
+            {
+                returnUrl = "/";
+            }
+
+            return Redirect(returnUrl);
+        }
+
+        private bool IsImpersonationAllowed()
+        {
+            var isNonProd = _environment.IsEnvironment("Local")
+                || _environment.IsDevelopment()
+                || _environment.IsEnvironment("Test");
+
+            var positionId = HttpContext.Session.GetInt32("position_id") ?? 0;
+            return isNonProd && positionId >= 2;
         }
 
         /// <summary>
