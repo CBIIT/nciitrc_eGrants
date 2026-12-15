@@ -506,8 +506,6 @@ WHERE queue_id = @queue_id
 
             var handler = new HttpClientHandler();
             handler.ClientCertificates.Add(certificate);
-            handler.UseProxy = false;
-            handler.Proxy = null;
 
             return new HttpClient(handler)
             {
