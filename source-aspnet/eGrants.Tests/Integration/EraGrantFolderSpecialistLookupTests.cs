@@ -1,4 +1,3 @@
-using System;
 using System.Threading.Tasks;
 
 using Microsoft.Data.SqlClient;
@@ -10,14 +9,24 @@ namespace eGrants.Tests.Integration
     public class EraGrantFolderSpecialistLookupTests
     {
         [DbFact]
-        public async Task PeopleLookup_NormalizedNameMatch_ResolvesUserId_ForBustillosJohn()
+        public async Task PeopleLookup_NormalizedNameMatch_ResolvesUserId_ForAnActivePerson()
         {
-            const string specialistName = "BUSTILLOS, JOHN";
-
             await using var conn = new SqlConnection(TestDatabase.ConnectionString);
             await conn.OpenAsync();
 
-            await using var cmd = new SqlCommand(@"
+            await using var getPersonCmd = new SqlCommand(@"
+SELECT TOP 1 person_name
+FROM dbo.people
+WHERE active = 1
+  AND NULLIF(LTRIM(RTRIM(userid)), '') IS NOT NULL
+  AND NULLIF(LTRIM(RTRIM(person_name)), '') IS NOT NULL
+ORDER BY person_id DESC", conn);
+
+            var personName = (await getPersonCmd.ExecuteScalarAsync())?.ToString();
+            Assert.False(string.IsNullOrWhiteSpace(personName),
+                "Expected at least one active dbo.people row with a userid and person name.");
+
+            await using var lookupCmd = new SqlCommand(@"
 SELECT TOP 1 userid
 FROM dbo.people
 WHERE active = 1
@@ -29,24 +38,42 @@ WHERE active = 1
   )
 ORDER BY person_id DESC", conn);
 
-            cmd.Parameters.AddWithValue("@person_name", specialistName);
+            lookupCmd.Parameters.AddWithValue("@person_name", personName);
 
-            var userIdObj = await cmd.ExecuteScalarAsync();
-            var userId = userIdObj?.ToString();
+            var userId = (await lookupCmd.ExecuteScalarAsync())?.ToString();
 
             Assert.False(string.IsNullOrWhiteSpace(userId),
-                "Expected specialist userid lookup for 'BUSTILLOS, JOHN' to resolve from dbo.people.");
+                "Expected normalized specialist userid lookup to resolve for an active person.");
         }
 
         [DbFact]
-        public async Task PeopleLookup_NormalizedNameMatch_IsCaseAndWhitespaceInsensitive_ForBustillosJohn()
+        public async Task PeopleLookup_NormalizedNameMatch_IsCaseAndWhitespaceInsensitive_ForAnActivePerson()
         {
-            const string specialistNameVariant = "  bustillos john  ";
-
             await using var conn = new SqlConnection(TestDatabase.ConnectionString);
             await conn.OpenAsync();
 
-            await using var cmd = new SqlCommand(@"
+            await using var getPersonCmd = new SqlCommand(@"
+SELECT TOP 1 person_name
+FROM dbo.people
+WHERE active = 1
+  AND NULLIF(LTRIM(RTRIM(userid)), '') IS NOT NULL
+  AND NULLIF(LTRIM(RTRIM(person_name)), '') IS NOT NULL
+ORDER BY person_id DESC", conn);
+
+            var personName = (await getPersonCmd.ExecuteScalarAsync())?.ToString();
+            Assert.False(string.IsNullOrWhiteSpace(personName),
+                "Expected at least one active dbo.people row with a userid and person name.");
+
+            var normalizedVariant = "  " + personName!
+                .Replace(",", string.Empty)
+                .Replace(".", string.Empty)
+                .Replace("\t", string.Empty)
+                .Replace("\u00A0", string.Empty)
+                .Trim()
+                .ToLowerInvariant()
+                .Replace(" ", "   ") + "  ";
+
+            await using var lookupCmd = new SqlCommand(@"
 SELECT TOP 1 userid
 FROM dbo.people
 WHERE active = 1
@@ -58,13 +85,12 @@ WHERE active = 1
   )
 ORDER BY person_id DESC", conn);
 
-            cmd.Parameters.AddWithValue("@person_name", specialistNameVariant);
+            lookupCmd.Parameters.AddWithValue("@person_name", normalizedVariant);
 
-            var userIdObj = await cmd.ExecuteScalarAsync();
-            var userId = userIdObj?.ToString();
+            var userId = (await lookupCmd.ExecuteScalarAsync())?.ToString();
 
             Assert.False(string.IsNullOrWhiteSpace(userId),
-                "Expected normalized specialist userid lookup to resolve for variant 'bustillos john'.");
+                "Expected normalized specialist userid lookup to resolve with case and whitespace differences.");
         }
     }
 }
