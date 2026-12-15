@@ -57,13 +57,15 @@ BEGIN
         uploaded_on_utc      DATETIME2(0) NOT NULL,
         uploaded_by_userid   NVARCHAR(100) NOT NULL,
         ic                   NVARCHAR(20) NULL,
+        push_endpoint_url    NVARCHAR(1000) NULL,
         last_error           NVARCHAR(2000) NULL,
         created_on_utc       DATETIME2(0) NOT NULL CONSTRAINT DF_egrants_era_push_queue_created_on DEFAULT SYSUTCDATETIME(),
         modified_on_utc      DATETIME2(0) NOT NULL CONSTRAINT DF_egrants_era_push_queue_modified_on DEFAULT SYSUTCDATETIME()
     );
 
-    CREATE UNIQUE INDEX UX_egrants_era_push_queue_document_doctype
-        ON dbo.egrants_era_push_queue(document_id, era_doctype_code);
+    CREATE UNIQUE INDEX UX_egrants_era_push_queue_document_doctype_active
+        ON dbo.egrants_era_push_queue(document_id, era_doctype_code)
+        WHERE status IN ('Pending','Processing','Retry');
 
     CREATE INDEX IX_egrants_era_push_queue_status_next
         ON dbo.egrants_era_push_queue(status, next_attempt_on_utc, queue_id);
@@ -78,6 +80,7 @@ BEGIN
     (
         audit_id              BIGINT IDENTITY(1,1) PRIMARY KEY,
         queue_id              BIGINT NOT NULL,
+        push_endpoint_url     NVARCHAR(1000) NULL,
         request_summary       NVARCHAR(2000) NULL,
         response_summary      NVARCHAR(2000) NULL,
         response_status_code  INT NULL,

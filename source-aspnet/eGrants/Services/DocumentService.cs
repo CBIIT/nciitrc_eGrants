@@ -14,6 +14,7 @@ using eGrants.ViewModels;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 using Newtonsoft.Json;
 
@@ -92,6 +93,7 @@ namespace eGrants.Services
         private readonly ICommonRepository _commonRepository;
         private readonly IeGrantsService _eGrantsService;
         private readonly IEraGrantFolderPushService _eraGrantFolderPushService;
+        private readonly EraGrantFolderPushOptions _eraGrantFolderPushOptions;
         private readonly AppDbContext _context;
 
         /// <summary>
@@ -145,6 +147,7 @@ namespace eGrants.Services
             ICommonRepository commonRepository,
             IeGrantsService eGrantsService,
             IEraGrantFolderPushService eraGrantFolderPushService = null,
+            IOptions<EraGrantFolderPushOptions> eraGrantFolderPushOptions = null,
             AppDbContext context = null)
         {
             _documentRepository = DocumentRepository;
@@ -152,6 +155,7 @@ namespace eGrants.Services
             _commonRepository = commonRepository;
             _eGrantsService = eGrantsService;
             _eraGrantFolderPushService = eraGrantFolderPushService;
+            _eraGrantFolderPushOptions = eraGrantFolderPushOptions?.Value ?? new EraGrantFolderPushOptions();
             _context = context;
         }
 
@@ -399,7 +403,7 @@ namespace eGrants.Services
                         applId,
                         categoryId,
                         subCategory,
-                        fileName,
+                        docName,
                         sessionInfo,
                         "doc_create_by_ddrop");
                 }
@@ -467,7 +471,7 @@ string admin_code,
                         appl_id,
                         category_id,
                         sub_category,
-                        fileName,
+                        docName,
                         sessionInfo,
                         "doc_create_by_file");
                 }
@@ -522,6 +526,12 @@ string admin_code,
                     result.Success = true;
                     result.Url = fileUrl;
                     result.Message = "Done! New document has been created";
+
+                    await TryQueueExistingDocumentAsync(
+                        docId,
+                        docName,
+                        sessionInfo,
+                        "doc_upload_by_ddrop");
                 }
                 catch (Exception ex)
                 {
@@ -584,6 +594,12 @@ string admin_code,
                     result.Url = fileUrl;
                     result.Message = "Done! New document has been created";
                     result.DocumentId = docId;
+
+                    await TryQueueExistingDocumentAsync(
+                        docId,
+                        docName,
+                        sessionInfo,
+                        "doc_upload_by_file");
                 }
                 catch (Exception ex)
                 {
@@ -592,6 +608,7 @@ string admin_code,
                     result.Message = "ERROR:" + ex.Message;
                 }
             }
+
             else
             {
                 result.Success = false;
@@ -600,6 +617,41 @@ string admin_code,
             }
 
             return result;
+        }
+
+        private async Task TryQueueExistingDocumentAsync(
+            int documentId,
+            string fileName,
+            SessionInfo sessionInfo,
+            string sourceAction)
+        {
+            try
+            {
+                var docInfo = await _documentRepository.GetDocInfo(documentId);
+                var doc = docInfo?.FirstOrDefault();
+                if (doc?.appl_id == null || doc.category_id == null)
+                {
+                    Log.Warning(
+                        "Skipping queue for existing document {DocumentId}; appl/category metadata not found.",
+                        documentId);
+                    return;
+                }
+
+                await TryQueueForEraGrantFolderAsync(
+                    documentId,
+                    doc.appl_id.Value,
+                    doc.category_id.Value,
+                    doc.sub_category_name ?? string.Empty,
+                    fileName,
+                    sessionInfo,
+                    sourceAction);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex,
+                    "Failed to queue existing document {DocumentId} for scheduled eRA grant-folder push.",
+                    documentId);
+            }
         }
 
         public async Task DocIndexModifyAsync(string act, int applId, int categoryId, string subCategory, string docDate, string docIds, SessionInfo sessionInfo)
@@ -1622,6 +1674,11 @@ string admin_code,
                     SourceAction = sourceAction,
                     UploadedOnUtc = DateTime.UtcNow
                 });
+
+                if (_eraGrantFolderPushOptions.ProcessImmediatelyOnQueue)
+                {
+                    await _eraGrantFolderPushService.ProcessDocumentAsync(documentId);
+                }
             }
             catch (Exception ex)
             {

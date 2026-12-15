@@ -2,7 +2,7 @@ namespace eGrants.Models
 {
     public class EraGrantFolderQueueItem
     {
-        public int QueueId { get; set; }
+        public long QueueId { get; set; }
 
         public int DocumentId { get; set; }
 

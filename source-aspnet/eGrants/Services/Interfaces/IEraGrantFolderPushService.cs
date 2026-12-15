@@ -7,5 +7,7 @@ namespace eGrants.Services.Interfaces
         Task QueueDocumentAsync(EraGrantFolderQueueRequest request, CancellationToken cancellationToken = default);
 
         Task<int> ProcessPendingAsync(CancellationToken cancellationToken = default);
+
+        Task<int> ProcessDocumentAsync(int documentId, CancellationToken cancellationToken = default);
     }
 }

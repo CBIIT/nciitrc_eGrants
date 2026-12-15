@@ -1,5 +1,4 @@
 # NCI ITRC eGrants
-# NCI ITRC eGrants
 
 Source repository for eGrants application and supporting resources.
 
@@ -32,8 +31,11 @@ Configure `EraGrantFolderPush` settings in app configuration:
 - `EraUrlBase`: optional base eRA service URL override
 - `Endpoint`: optional full URL override for outbound push
 - `EndpointPath`: relative path appended to the resolved base URL when `Endpoint` is empty
+  (default: `grantfolder/api/eadditions/upload/{docType}/{applId}/{user}`)
 - If `EraUrlBase` is empty, the service falls back to `AppSettings:eraUrlBase`
   (environment-specific in `appsettings.{Environment}.json`)
+- Upload calls use SSL client-certificate authentication via
+  `AppSettings:certPath` + `AppSettings:certPass`.
 - `PollingIntervalMinutes`, `BatchSize`, `MaxRetries`, `TimeoutSeconds`
 - `MinUploadDateUtc`: cutoff date for eligibility
 

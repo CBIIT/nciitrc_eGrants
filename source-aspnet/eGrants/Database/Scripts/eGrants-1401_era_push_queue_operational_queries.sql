@@ -39,6 +39,7 @@ SELECT TOP (200)
     q.category_id,
     q.sub_category,
     q.era_doctype_code,
+    q.push_endpoint_url,
     q.status,
     q.retry_count,
     q.next_attempt_on_utc,
@@ -59,6 +60,7 @@ SELECT TOP (200)
     q.category_id,
     q.sub_category,
     q.era_doctype_code,
+    q.push_endpoint_url,
     q.status,
     q.retry_count,
     q.last_error,
@@ -71,7 +73,21 @@ WHERE q.status = 'Failed'
 ORDER BY q.modified_on_utc DESC, q.queue_id DESC;
 
 /* =============================================================
-   5) Mapping coverage report (active uploadable categories with/without mapping)
+   5) Audit details with endpoint + response traces
+   ============================================================= */
+SELECT TOP (200)
+    a.audit_id,
+    a.queue_id,
+    a.push_endpoint_url,
+    a.response_status_code,
+    a.request_summary,
+    a.response_summary,
+    a.created_on_utc
+FROM dbo.egrants_era_push_audit a
+ORDER BY a.audit_id DESC;
+
+/* =============================================================
+   6) Mapping coverage report (active uploadable categories with/without mapping)
    ============================================================= */
 SELECT
     c.category_id,
@@ -91,7 +107,7 @@ WHERE ISNULL(c.can_upload, 'N') = 'Y'
 ORDER BY c.category_name, m.sub_category;
 
 /* =============================================================
-   6) Requeue ALL failed items (safe reset)
+   7) Requeue ALL failed items (safe reset)
       - Use for controlled replay after an outage/config fix.
    ============================================================= */
 -- BEGIN TRAN;
@@ -109,7 +125,7 @@ ORDER BY c.category_name, m.sub_category;
 -- ROLLBACK TRAN;
 
 /* =============================================================
-   7) Requeue a SINGLE item by queue_id
+   8) Requeue a SINGLE item by queue_id
    ============================================================= */
 -- DECLARE @queue_id BIGINT = 0;
 -- BEGIN TRAN;
@@ -128,7 +144,7 @@ ORDER BY c.category_name, m.sub_category;
 -- ROLLBACK TRAN;
 
 /* =============================================================
-   8) Hard mark item as Failed (manual stop)
+   9) Hard mark item as Failed (manual stop)
    ============================================================= */
 -- DECLARE @queue_id BIGINT = 0;
 -- UPDATE dbo.egrants_era_push_queue
@@ -138,7 +154,7 @@ ORDER BY c.category_name, m.sub_category;
 -- WHERE queue_id = @queue_id;
 
 /* =============================================================
-   9) Purge old sent records (optional retention housekeeping)
+   10) Purge old sent records (optional retention housekeeping)
       Keep sent history for N days; adjust as needed.
    ============================================================= */
 -- DECLARE @retention_days INT = 180;
