@@ -43,6 +43,10 @@ Configure `EraGrantFolderPush` settings in app configuration:
   (environment-specific in `appsettings.{Environment}.json`)
 - Upload calls use SSL client-certificate authentication via
   `AppSettings:certPath` + `AppSettings:certPass`.
+- Upload calls use the default .NET/system proxy settings for the application
+  process. When comparing with a PowerShell upload, verify the endpoint,
+  client certificate, and proxy settings under the deployed application's identity;
+  changing the service URL alone does not change the client certificate.
 - `PollingIntervalMinutes`, `BatchSize`, `MaxRetries`, `TimeoutSeconds`
 - `MinUploadDateUtc`: cutoff date for eligibility
 
