@@ -7,13 +7,10 @@
 - Date:
 
 ## Preconditions
-- `EnableQueue=true`
-- `EnableProcessor=true`
-- `ProcessImmediatelyOnQueue=true` (for rapid testing)
-- Correct `eraUrlBase` and endpoint path
-- Valid cert path/password
-- Mapping script applied
-- Queue index adjustment script applied (if needed)
+- `EnableQueue=true`; the in-process worker and immediate upload are disabled.
+- Stop old web-app sender instances before upgrading; apply the base schema for a new database, or `eGrants-1401_add_queued_upload_snapshot.sql` for an existing database, then deploy queue-only code.
+- Verify the mappings and review any legacy queue rows and duplicate active items identified by the upgrade.
+- Confirm the configured endpoint and the temporary stage service-user override before a future job uses them.
 
 ---
 
@@ -23,51 +20,47 @@
 2. Capture `document_id`
 
 **Expected**
-- Queue row created
-- Status transitions to `Sent`
-- Audit row created with success HTTP code
+- Queue row created with status `Pending` and the configured HTTP(S) document URL, label, comments, uploader, service user and endpoint.
+- A `Queued` audit row contains the queue snapshot.
+- No request is sent to eRA. For locally saved debug uploads, the configured URL may not serve the local file.
 
 **Evidence**
 - Queue row ID:
 - Audit row ID:
-- eRA screen/screenshot:
+- Saved path verified:
 
 ---
 
 ## Case 2: Reupload before processing (latest wins)
-(temporarily set `ProcessImmediatelyOnQueue=false`)
 
 **Steps**
-1. Upload eligible doc
-2. Reupload/replace same doc before worker processes
-3. Re-enable processing
+1. Upload an eligible document.
+2. Reupload/replace it before a scheduled job runs.
 
 **Expected**
-- Single active queue row for same `document_id + doctype`
-- Row metadata/file reflects latest upload
-- Sent result corresponds to latest version
+- A single pending queue row for the same `document_id + doctype` contains the latest document URL and metadata.
+- Both queue operations have separate audit snapshots.
+- No request is sent to eRA.
 
 **Evidence**
-- Queue row(s):
-- Final sent timestamp:
-- eRA verification:
+- Queue row:
+- Audit rows:
+- Latest saved path:
 
 ---
 
-## Case 3: Reupload after already sent
+## Case 3: Converted PDF uploads
 **Steps**
-1. Upload eligible doc and allow `Sent`
-2. Reupload same document
+1. Create a document by converting to PDF, using file selection and drag-and-drop.
+2. Replace an existing document using each PDF conversion flow.
 
 **Expected**
-- New queue row allowed
-- Second send occurs
-- eRA shows both versions (per assumption)
+- Each eligible save is queued with its configured PDF URL and has a `Queued` audit snapshot.
+- No request is sent to eRA.
 
 **Evidence**
-- First queue ID:
-- Second queue ID:
-- eRA verification:
+- Queue and audit IDs:
+- Saved paths:
 
 ---
 
@@ -113,36 +106,33 @@
 
 ---
 
-## Case 7: Payload metadata mapping
+## Case 7: Payload metadata snapshot
 **Steps**
-1. Upload eligible doc with known category/subcategory
-2. Process send
+1. Upload an eligible document with known category and subcategory.
+2. Inspect the queue row and audit snapshot.
 
 **Expected**
-- `docLabel = eGrants Category`
-- `comments = eGrants Sub-Category` (<=2000 chars)
-- `{user}` path token uses document modifier/uploader userid logic
+- `doc_label` is the eGrants category and `upload_comments` is the subcategory (at most 2000 characters).
+- `uploaded_by_userid` records the uploader; `service_userid` and `push_endpoint_url` reflect the current temporary stage-testing override and endpoint configuration.
 
 **Evidence**
-- Audit `request_summary`:
-- eRA stored label/comments:
+- Queue and audit IDs:
+- Snapshot values:
 
 ---
 
-## Case 8: Retry behavior on failure
+## Case 8: Queue-only behavior with processor settings enabled
 **Steps**
-1. Force endpoint/cert failure
-2. Upload eligible doc
+1. Set `EnableProcessor` and `ProcessImmediatelyOnQueue` to true.
+2. Upload an eligible document and wait longer than the old polling interval.
 
 **Expected**
-- Status moves `Pending -> Retry` (or `Failed` after max)
-- `retry_count` increments
-- `last_error` populated
-- Audit row has failure details
+- The item remains `Pending` and has a `Queued` audit snapshot.
+- No eRA request or send-attempt audit row is created.
 
 **Evidence**
 - Queue row timeline:
-- Audit failure row:
+- Audit rows:
 
 ---
 
@@ -151,12 +141,13 @@
 ```sql
 -- queue
 SELECT TOP 100 queue_id, document_id, appl_id, category_id, sub_category, era_doctype_code,
-       status, retry_count, uploaded_by_userid, file_name, last_error, queued_on_utc, sent_on_utc, modified_on_utc
+       status, uploaded_by_userid, file_name, file_path, doc_label, upload_comments,
+       service_userid, push_endpoint_url, queued_on_utc, modified_on_utc
 FROM dbo.egrants_era_push_queue
 ORDER BY queue_id DESC;
 
 -- audit
-SELECT TOP 100 audit_id, queue_id, response_status_code, request_summary, response_summary, created_on_utc
+SELECT TOP 100 audit_id, queue_id, event_type, queue_snapshot, response_status_code, created_on_utc
 FROM dbo.egrants_era_push_audit
 ORDER BY audit_id DESC;
 ```
@@ -164,7 +155,6 @@ ORDER BY audit_id DESC;
 ---
 
 ## Exit criteria
-- All mandatory cases pass: 1, 3, 4, 7, 8
-- No blocker defects open
-- Evidence attached for each case
-- Business confirms eRA folder placement and metadata correctness
+- All mandatory queue-only cases pass: 1, 2, 3, 4, 7, 8.
+- No blocker defects open and evidence is attached.
+- A scheduled job and eRA folder placement must be validated separately before sending.

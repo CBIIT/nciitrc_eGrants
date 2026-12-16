@@ -11,6 +11,27 @@ namespace eGrants.Tests.Unit.Service
 {
     public class EraGrantFolderPushServiceUnitTests
     {
+        [Theory]
+        [InlineData("doc_create_by_file", true)]
+        [InlineData("doc_create_by_ddrop", true)]
+        [InlineData("doc_upload_by_file", true)]
+        [InlineData("doc_upload_by_ddrop", true)]
+        [InlineData("doc_create_pdf_by_file", true)]
+        [InlineData("doc_create_pdf_by_ddrop", true)]
+        [InlineData("doc_upload_pdf_by_file", true)]
+        [InlineData("doc_upload_pdf_by_ddrop", true)]
+        [InlineData("DOC_CREATE_PDF_BY_FILE", true)]
+        [InlineData("other", false)]
+        [InlineData("", false)]
+        public void IsManualUploadSource_RecognizesSupportedUploads(string action, bool expected)
+        {
+            var method = typeof(EraGrantFolderPushService).GetMethod(
+                "IsManualUploadSource", BindingFlags.NonPublic | BindingFlags.Static);
+
+            Assert.NotNull(method);
+            Assert.Equal(expected, (bool)method!.Invoke(null, new object[] { action })!);
+        }
+
         [Fact]
         public void ReplaceEndpointTokens_Replaces_Literal_And_Encoded_Placeholders()
         {

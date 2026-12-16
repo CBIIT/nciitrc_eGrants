@@ -13,6 +13,7 @@ namespace eGrants.Tests.Integration
             var projectDir = FindWebProjectDirectory();
 
             Assert.True(File.Exists(Path.Combine(projectDir, "Database", "Scripts", "eGrants-1401_create_era_grant_folder_push_backend.sql")));
+            Assert.True(File.Exists(Path.Combine(projectDir, "Database", "Scripts", "eGrants-1401_add_queued_upload_snapshot.sql")));
             Assert.True(File.Exists(Path.Combine(projectDir, "Database", "Scripts", "eGrants-1401_create_era_grant_folder_push_backend_BACKOUT.sql")));
             Assert.True(File.Exists(Path.Combine(projectDir, "Database", "Scripts", "eGrants-1401_era_push_queue_operational_queries.sql")));
         }

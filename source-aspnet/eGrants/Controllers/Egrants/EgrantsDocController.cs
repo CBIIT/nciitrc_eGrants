@@ -750,7 +750,7 @@ namespace eGrants.Controllers.Egrants
         [HttpPost]
         [RequestSizeLimit(2147483648)] // 2GB - matches web.config maxAllowedContentLength
         [RequestFormLimits(MultipartBodyLengthLimit = 2147483648)] // 2GB for multipart form data
-        public ActionResult doc_create_pdf_by_file(
+        public async Task<ActionResult> doc_create_pdf_by_file(
             IEnumerable<IFormFile> files,
             int appl_id,
             int category_id,
@@ -875,6 +875,9 @@ namespace eGrants.Controllers.Egrants
 
                             throw;
                         }
+
+                        await _documentService.TryQueueForEraGrantFolderAsync(
+                            document_id, appl_id, category_id, sub_category, filePath, sessionInfo, "doc_create_pdf_by_file");
 
                         // create review url
                         this.ViewBag.FileUrl = sessionInfo.ImageServerUrl + HttpContext.Session.GetString("EgrantsDocNewRelativePath") + Convert.ToString(docName);
@@ -1197,6 +1200,9 @@ namespace eGrants.Controllers.Egrants
                         doc.Dispose();
                     }
 
+                    await _documentService.TryQueueForEraGrantFolderAsync(
+                        document_id, appl_id, category_id, sub_category, filePath, sessionInfo, "doc_create_pdf_by_ddrop");
+
                     // Build response URL
                     this.ViewBag.FileUrl =
                sessionInfo.ImageServerUrl +
@@ -1366,7 +1372,7 @@ namespace eGrants.Controllers.Egrants
         /// </remarks>
         [OutputCache(NoStore = true)]
         [HttpPost]
-        public ActionResult doc_upload_pdf_by_file(IEnumerable<IFormFile> files, int doc_id)
+        public async Task<ActionResult> doc_upload_pdf_by_file(IEnumerable<IFormFile> files, int doc_id)
         {
             if (!HasDocumentWriteAccess())
             {
@@ -1464,6 +1470,9 @@ namespace eGrants.Controllers.Egrants
 
                         var pdfDoc = PdfDocument.Merge(pdfDocs);
                         pdfDoc.SaveAs(filePath);
+
+                        await _documentService.TryQueueExistingDocumentAsync(
+                            doc_id, filePath, sessionInfo, "doc_upload_pdf_by_file");
 
                         // Create review URL using the MODIFY relative path (not the NEW relative path)
                         this.ViewBag.FileUrl = sessionInfo.ImageServerUrl + HttpContext.Session.GetString("EgrantsDocModifyRelativePath") + Convert.ToString(docName);
@@ -1739,6 +1748,9 @@ namespace eGrants.Controllers.Egrants
 
                     var mergedPdf = PdfDocument.Merge(pdfDocs);
                     mergedPdf.SaveAs(filePath);
+
+                    await _documentService.TryQueueExistingDocumentAsync(
+                        doc_id, filePath, sessionInfo, "doc_upload_pdf_by_ddrop");
 
                     // Cleanup merged objects.
                     mergedPdf.Dispose();
