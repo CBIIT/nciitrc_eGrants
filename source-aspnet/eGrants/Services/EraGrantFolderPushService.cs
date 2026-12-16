@@ -39,9 +39,16 @@ namespace eGrants.Services
                 return;
             }
 
-            if (request == null || request.DocumentId <= 0 || request.CategoryId <= 0)
+            if (request == null || request.DocumentId <= 0 || request.ApplId == 0 || request.CategoryId <= 0
+                || !Uri.TryCreate(request.FilePath, UriKind.Absolute, out var fileUri)
+                || request.FilePath.Length > 2048
+                || (fileUri.Scheme != Uri.UriSchemeHttp && fileUri.Scheme != Uri.UriSchemeHttps)
+                || !string.IsNullOrEmpty(fileUri.Query) || !string.IsNullOrEmpty(fileUri.Fragment)
+                || !string.IsNullOrEmpty(fileUri.UserInfo)
+                || string.IsNullOrWhiteSpace(request.FileName) || string.IsNullOrWhiteSpace(request.UploadedByUserId)
+                || !string.Equals(Uri.UnescapeDataString(fileUri.Segments.Last()), request.FileName, StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                throw new ArgumentException("Queue requests require a nonzero application ID, positive document and category IDs, an HTTP(S) file URL of at most 2048 characters matching the file name, and an uploader.", nameof(request));
             }
 
             if (!IsManualUploadSource(request.SourceAction))
@@ -114,75 +121,88 @@ namespace eGrants.Services
                 return;
             }
 
-            var cmd = new SqlCommand(@"
-IF EXISTS
-(
-    SELECT 1
-    FROM dbo.egrants_era_push_queue
-    WHERE document_id = @document_id
-      AND era_doctype_code = @era_doctype_code
-      AND status IN ('Pending', 'Processing', 'Retry')
-)
-BEGIN
-    UPDATE dbo.egrants_era_push_queue
-    SET appl_id = @appl_id,
-        category_id = @category_id,
-        sub_category = @sub_category,
-        file_name = @file_name,
-        source_action = @source_action,
-        status = 'Pending',
-        retry_count = 0,
-        next_attempt_on_utc = SYSUTCDATETIME(),
-        uploaded_on_utc = @uploaded_on_utc,
-        uploaded_by_userid = @uploaded_by_userid,
-        ic = @ic,
-        last_error = NULL,
-        modified_on_utc = SYSUTCDATETIME()
-    WHERE document_id = @document_id
-      AND era_doctype_code = @era_doctype_code
-      AND status IN ('Pending', 'Processing', 'Retry')
-END
-ELSE
+            var item = new EraGrantFolderQueueItem
+            {
+                DocumentId = request.DocumentId,
+                ApplId = request.ApplId,
+                EraDoctypeCode = mapping.EraDoctypeCode,
+                UploadedByUserId = request.UploadedByUserId
+            };
+            var serviceUser = await ResolveServiceUserAsync(item, cancellationToken);
+            var endpoint = ResolveEndpoint(item, serviceUser);
+
+            using var cmd = new SqlCommand(@"
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+DECLARE @changed TABLE (queue_id BIGINT NOT NULL);
+DECLARE @processing INT;
+DECLARE @active_count INT;
+
+SELECT @processing = MAX(CASE WHEN status = 'Processing' THEN 1 ELSE 0 END),
+       @active_count = SUM(CASE WHEN status IN ('Pending', 'Retry', 'Processing') THEN 1 ELSE 0 END)
+FROM dbo.egrants_era_push_queue WITH (UPDLOCK, HOLDLOCK)
+WHERE document_id = @document_id AND era_doctype_code = @era_doctype_code;
+
+IF @active_count > 1
+    THROW 50002, 'Multiple active queue items exist for this document and eRA document type.', 1;
+IF @processing = 1
+    THROW 50001, 'Cannot queue a replacement while the existing item is processing.', 1;
+
+UPDATE dbo.egrants_era_push_queue
+SET appl_id = @appl_id,
+    category_id = @category_id,
+    sub_category = @sub_category,
+    file_name = @file_name,
+    file_path = @file_path,
+    doc_label = @doc_label,
+    upload_comments = @upload_comments,
+    service_userid = @service_userid,
+    push_endpoint_url = @push_endpoint_url,
+    source_action = @source_action,
+    status = 'Pending',
+    retry_count = 0,
+    queued_on_utc = SYSUTCDATETIME(),
+    last_attempt_on_utc = NULL,
+    next_attempt_on_utc = SYSUTCDATETIME(),
+    sent_on_utc = NULL,
+    uploaded_on_utc = @uploaded_on_utc,
+    uploaded_by_userid = @uploaded_by_userid,
+    ic = @ic,
+    last_error = NULL,
+    modified_on_utc = SYSUTCDATETIME()
+OUTPUT inserted.queue_id INTO @changed
+WHERE document_id = @document_id AND era_doctype_code = @era_doctype_code
+  AND status IN ('Pending', 'Retry');
+
+IF NOT EXISTS (SELECT 1 FROM @changed)
 BEGIN
     INSERT INTO dbo.egrants_era_push_queue
     (
-        document_id,
-        appl_id,
-        category_id,
-        sub_category,
-        era_doctype_code,
-        file_name,
-        source_action,
-        status,
-        retry_count,
-        queued_on_utc,
-        next_attempt_on_utc,
-        uploaded_on_utc,
-        uploaded_by_userid,
-        ic,
-        created_on_utc,
-        modified_on_utc
+        document_id, appl_id, category_id, sub_category, era_doctype_code,
+        file_name, file_path, doc_label, upload_comments, service_userid, push_endpoint_url,
+        source_action, status, retry_count, queued_on_utc, next_attempt_on_utc,
+        uploaded_on_utc, uploaded_by_userid, ic, created_on_utc, modified_on_utc
     )
+    OUTPUT inserted.queue_id INTO @changed
     VALUES
     (
-        @document_id,
-        @appl_id,
-        @category_id,
-        @sub_category,
-        @era_doctype_code,
-        @file_name,
-        @source_action,
-        'Pending',
-        0,
-        SYSUTCDATETIME(),
-        SYSUTCDATETIME(),
-        @uploaded_on_utc,
-        @uploaded_by_userid,
-        @ic,
-        SYSUTCDATETIME(),
-        SYSUTCDATETIME()
-    )
-END", conn)
+        @document_id, @appl_id, @category_id, @sub_category, @era_doctype_code,
+        @file_name, @file_path, @doc_label, @upload_comments, @service_userid, @push_endpoint_url,
+        @source_action, 'Pending', 0, SYSUTCDATETIME(), SYSUTCDATETIME(),
+        @uploaded_on_utc, @uploaded_by_userid, @ic, SYSUTCDATETIME(), SYSUTCDATETIME()
+    );
+END;
+
+INSERT INTO dbo.egrants_era_push_audit
+    (queue_id, event_type, push_endpoint_url, queue_snapshot, created_on_utc)
+SELECT q.queue_id, 'Queued', q.push_endpoint_url,
+       (SELECT q.document_id, q.appl_id, q.category_id, q.sub_category, q.era_doctype_code,
+               q.file_name, q.file_path, q.doc_label, q.upload_comments, q.service_userid,
+               q.push_endpoint_url, q.source_action, q.uploaded_on_utc, q.uploaded_by_userid, q.ic
+        FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES), SYSUTCDATETIME()
+FROM dbo.egrants_era_push_queue q
+JOIN @changed changed ON changed.queue_id = q.queue_id;
+COMMIT TRANSACTION;", conn)
             {
                 CommandType = CommandType.Text
             };
@@ -191,8 +211,13 @@ END", conn)
             cmd.Parameters.AddWithValue("@appl_id", request.ApplId);
             cmd.Parameters.AddWithValue("@category_id", request.CategoryId);
             cmd.Parameters.AddWithValue("@sub_category", (object?)request.SubCategory ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@era_doctype_code", mapping.EraDoctypeCode!);
-            cmd.Parameters.AddWithValue("@file_name", (object?)request.FileName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@era_doctype_code", mapping.EraDoctypeCode);
+            cmd.Parameters.AddWithValue("@file_name", request.FileName);
+            cmd.Parameters.AddWithValue("@file_path", request.FilePath);
+            cmd.Parameters.AddWithValue("@doc_label", eligibility.DocLabel);
+            cmd.Parameters.AddWithValue("@upload_comments", eligibility.Comments);
+            cmd.Parameters.AddWithValue("@service_userid", serviceUser);
+            cmd.Parameters.AddWithValue("@push_endpoint_url", string.IsNullOrWhiteSpace(endpoint) ? DBNull.Value : endpoint);
             cmd.Parameters.AddWithValue("@source_action", (object?)request.SourceAction ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@uploaded_on_utc", eligibility.FileChangedOnUtc);
             cmd.Parameters.AddWithValue("@uploaded_by_userid", request.UploadedByUserId);
@@ -595,7 +620,11 @@ WHERE e.document_id = @document_id", conn)
             return sourceAction.Equals("doc_create_by_file", StringComparison.OrdinalIgnoreCase)
                 || sourceAction.Equals("doc_create_by_ddrop", StringComparison.OrdinalIgnoreCase)
                 || sourceAction.Equals("doc_upload_by_file", StringComparison.OrdinalIgnoreCase)
-                || sourceAction.Equals("doc_upload_by_ddrop", StringComparison.OrdinalIgnoreCase);
+                || sourceAction.Equals("doc_upload_by_ddrop", StringComparison.OrdinalIgnoreCase)
+                || sourceAction.Equals("doc_create_pdf_by_file", StringComparison.OrdinalIgnoreCase)
+                || sourceAction.Equals("doc_create_pdf_by_ddrop", StringComparison.OrdinalIgnoreCase)
+                || sourceAction.Equals("doc_upload_pdf_by_file", StringComparison.OrdinalIgnoreCase)
+                || sourceAction.Equals("doc_upload_pdf_by_ddrop", StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task<DocumentEligibility?> ResolveDocumentEligibilityAsync(
@@ -605,12 +634,15 @@ WHERE e.document_id = @document_id", conn)
         {
             var cmd = new SqlCommand(@"
 SELECT TOP 1
-    created_date,
-    file_modified_date,
-    modified_date,
-    url
-FROM dbo.egrants
-WHERE document_id = @document_id", conn)
+    e.created_date,
+    e.file_modified_date,
+    e.modified_date,
+    e.url,
+    COALESCE(NULLIF(LTRIM(RTRIM(c.category_name)), ''), 'Document'),
+    COALESCE(NULLIF(LTRIM(RTRIM(e.sub_category_name)), ''), '')
+FROM dbo.egrants e
+LEFT JOIN dbo.categories c ON c.category_id = e.category_id
+WHERE e.document_id = @document_id", conn)
             {
                 CommandType = CommandType.Text
             };
@@ -631,7 +663,9 @@ WHERE document_id = @document_id", conn)
             {
                 FileChangedOnUtc = fileModifiedDateUtc,
                 MetadataChangedOnUtc = metadataModifiedDateUtc,
-                IsLocallyStored = IsLocalStorageUrl(url)
+                IsLocallyStored = IsLocalStorageUrl(url),
+                DocLabel = reader.GetString(4),
+                Comments = Truncate(reader.GetString(5), 2000)
             };
         }
 
@@ -904,6 +938,10 @@ ORDER BY CASE WHEN sub_category = @sub_category THEN 0 ELSE 1 END,
             public DateTime MetadataChangedOnUtc { get; set; }
 
             public bool IsLocallyStored { get; set; }
+
+            public string DocLabel { get; set; } = string.Empty;
+
+            public string Comments { get; set; } = string.Empty;
         }
 
         private sealed class MappingResult

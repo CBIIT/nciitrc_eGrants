@@ -6,7 +6,7 @@ namespace eGrants.Models
     {
         public bool EnableQueue { get; set; } = true;
 
-        public bool EnableProcessor { get; set; } = true;
+        public bool EnableProcessor { get; set; } = false;
 
         public string EraUrlBase { get; set; } = "https://services.internal.dev.era.nih.gov/";
 
@@ -22,7 +22,7 @@ namespace eGrants.Models
 
         public int TimeoutSeconds { get; set; } = 60;
 
-        public bool ProcessImmediatelyOnQueue { get; set; } = true;
+        public bool ProcessImmediatelyOnQueue { get; set; } = false;
 
         public DateTime MinUploadDateUtc { get; set; } = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
     }

@@ -70,6 +70,10 @@ namespace eGrants.Services.Interfaces
         /// <returns>A task representing the asynchronous operation, containing the result of the upload.</returns>
         public Task<DocumentCreateOrUploadResult> DocUploadByFileAsync(IFormFile file, int docId, SessionInfo sessionInfo);
 
+        Task TryQueueForEraGrantFolderAsync(int documentId, int applId, int categoryId, string subCategory, string filePath, SessionInfo sessionInfo, string sourceAction);
+
+        Task TryQueueExistingDocumentAsync(int documentId, string filePath, SessionInfo sessionInfo, string sourceAction);
+
         /// <summary>
         /// Modifies the document index for a given application.
         /// </summary>

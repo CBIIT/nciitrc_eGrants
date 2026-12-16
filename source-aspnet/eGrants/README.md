@@ -11,39 +11,46 @@ this repository.
 
 ## Scheduled eRA Grant Folder Push (EGRANTS-1401)
 
-eGrants supports scheduled/offline backend processing for sending eligible uploaded documents to eRA Grant Folder.
+eGrants records eligible uploaded documents for a future scheduled eRA Grant Folder upload. The web application does not send queued files.
 
 ### How it operates
 
-1. User uploads a document in eGrants using the existing upload flow.
-2. After a successful save, eGrants queues a push item in `dbo.egrants_era_push_queue`.
-3. Mapping is resolved from `dbo.egrants_era_doctype_mapping`.
-4. A background worker processes `Pending`/`Retry` items and calls the configured endpoint.
-5. Queue status transitions: `Pending` -> `Processing` -> `Sent` or `Retry` -> `Failed`.
+1. A user uploads or converts a document, and eGrants saves it to disk.
+2. Eligibility and the eRA document type are resolved using document metadata and `dbo.egrants_era_doctype_mapping`.
+3. eGrants records the configured HTTP(S) document URL in `file_path`, along with upload metadata and endpoint information in `dbo.egrants_era_push_queue`, and writes a `Queued` snapshot to `dbo.egrants_era_push_audit` in the same transaction.
+4. An unprocessed reupload for the same document and eRA document type updates the pending item and adds another audit snapshot. A previously sent item receives a new queue row.
+
+Nonzero negative application IDs are stored unchanged, including in the endpoint and audit snapshot. Confirm that eRA accepts these IDs when validating the future scheduled job.
+
+The in-process worker and immediate upload are disabled regardless of processor settings. A separate scheduled job has not yet been implemented. Before implementing one, reconcile legacy queue rows without URL snapshots, confirm endpoint and service-user configuration, and verify that the recorded files still exist and have not been replaced. The current service user is a temporary stage-testing override; it must be confirmed before a job uses it. URLs refer to mutable files, not archived copies of each upload. The future job must retrieve files over HTTP(S) with appropriate authentication; the retained sender does not implement this.
+
+Queue failures are logged after the file is saved; they do not roll back the user upload. Monitor those warnings and reconcile affected documents before running a scheduled job. Queueing does not access or copy files. Debug uploads saved locally use the configured image-server URL, which may not serve the local file; verify availability before processing. Existing queue entries are not updated automatically. Only grant-document upload and replacement actions are currently wired to the queue; funding and institutional uploads are not queued.
 
 ### Database scripts
 
-Run these scripts before enabling processor execution:
+Stop all old web-app sender instances before applying the upgrade. Run the base schema on new databases, or the snapshot upgrade on databases where the base schema already exists, then deploy the queue-only code before resuming uploads:
 
-- `eGrants/Database/Scripts/eGrants-1401_create_era_grant_folder_push_backend.sql`
-- `eGrants/Database/Scripts/eGrants-1401_create_era_grant_folder_push_backend_BACKOUT.sql`
-- `eGrants/Database/Scripts/eGrants-1401_era_push_queue_operational_queries.sql`
+- `eGrants/Database/Scripts/eGrants-1401_create_era_grant_folder_push_backend.sql` (new database)
+- `eGrants/Database/Scripts/eGrants-1401_add_queued_upload_snapshot.sql` (existing database; lists legacy rows and duplicate active items requiring review)
+- `eGrants/Database/Scripts/eGrants-1401_era_push_queue_operational_queries.sql` (monitoring)
+- `eGrants/Database/Scripts/eGrants-1401_create_era_grant_folder_push_backend_BACKOUT.sql` (destructive full backout; removes queue and audit history)
 
 ### Configuration
 
 Configure `EraGrantFolderPush` settings in app configuration:
 
 - `EnableQueue`: enables queue insert after upload
-- `EnableProcessor`: enables worker execution of queued items
+- `AppSettings:imageServerUrl`, `egrantsDocNewRelativePath` and `egrantsDocModifyRelativePath`: determine queued document URLs, including in Debug
+- `EnableProcessor` and `ProcessImmediatelyOnQueue`: retained for the old processor, but do not start uploads in the web application
 - `EraUrlBase`: optional base eRA service URL override
 - `Endpoint`: optional full URL override for outbound push
 - `EndpointPath`: relative path appended to the resolved base URL when `Endpoint` is empty
   (default: `grantfolder/api/eadditions/upload/{docType}/{applId}/{user}`)
 - If `EraUrlBase` is empty, the service falls back to `AppSettings:eraUrlBase`
   (environment-specific in `appsettings.{Environment}.json`)
-- Upload calls use SSL client-certificate authentication via
+- The retained sender code uses SSL client-certificate authentication via
   `AppSettings:certPath` + `AppSettings:certPass`.
-- Upload calls use the default .NET/system proxy settings for the application
+- The retained sender uses the default .NET/system proxy settings for the application
   process. When comparing with a PowerShell upload, verify the endpoint,
   client certificate, and proxy settings under the deployed application's identity;
   changing the service URL alone does not change the client certificate.
@@ -55,9 +62,9 @@ Configure `EraGrantFolderPush` settings in app configuration:
 
 ### Rollout recommendation
 
-1. Enable queueing first (`EnableQueue=true`, `EnableProcessor=false`).
-2. Verify mappings and queue volume using the operational SQL queries.
-3. Enable processor once endpoint and monitoring are validated.
+1. Apply the appropriate schema script and enable queueing (`EnableQueue=true`).
+2. Verify mappings, file paths, queue volume and audit snapshots using the operational SQL queries.
+3. Reconcile existing rows and define, implement and validate a separate scheduled job before attempting any sends.
 
 ## Features
 

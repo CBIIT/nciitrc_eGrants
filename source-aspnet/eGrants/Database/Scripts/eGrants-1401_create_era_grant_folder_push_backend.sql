@@ -47,6 +47,10 @@ BEGIN
         sub_category         NVARCHAR(200) NULL,
         era_doctype_code     VARCHAR(10) NOT NULL,
         file_name            NVARCHAR(260) NULL,
+        file_path            NVARCHAR(2048) NULL,
+        doc_label            NVARCHAR(200) NULL,
+        upload_comments      NVARCHAR(2000) NULL,
+        service_userid       NVARCHAR(100) NULL,
         source_action        NVARCHAR(100) NULL,
         status               VARCHAR(20) NOT NULL,
         retry_count          INT NOT NULL CONSTRAINT DF_egrants_era_push_queue_retry_count DEFAULT(0),
@@ -63,9 +67,8 @@ BEGIN
         modified_on_utc      DATETIME2(0) NOT NULL CONSTRAINT DF_egrants_era_push_queue_modified_on DEFAULT SYSUTCDATETIME()
     );
 
-    CREATE UNIQUE INDEX UX_egrants_era_push_queue_document_doctype_active
-        ON dbo.egrants_era_push_queue(document_id, era_doctype_code)
-        WHERE status IN ('Pending','Processing','Retry');
+    CREATE INDEX IX_egrants_era_push_queue_document_doctype
+        ON dbo.egrants_era_push_queue(document_id, era_doctype_code, status);
 
     CREATE INDEX IX_egrants_era_push_queue_status_next
         ON dbo.egrants_era_push_queue(status, next_attempt_on_utc, queue_id);
@@ -80,6 +83,8 @@ BEGIN
     (
         audit_id              BIGINT IDENTITY(1,1) PRIMARY KEY,
         queue_id              BIGINT NOT NULL,
+        event_type            VARCHAR(30) NULL,
+        queue_snapshot        NVARCHAR(MAX) NULL,
         push_endpoint_url     NVARCHAR(1000) NULL,
         request_summary       NVARCHAR(2000) NULL,
         response_summary      NVARCHAR(2000) NULL,

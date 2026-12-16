@@ -14,7 +14,6 @@ using eGrants.ViewModels;
 
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 
 using Newtonsoft.Json;
 
@@ -93,8 +92,8 @@ namespace eGrants.Services
         private readonly ICommonRepository _commonRepository;
         private readonly IeGrantsService _eGrantsService;
         private readonly IEraGrantFolderPushService _eraGrantFolderPushService;
-        private readonly EraGrantFolderPushOptions _eraGrantFolderPushOptions;
         private readonly AppDbContext _context;
+        private readonly IConfiguration _configuration;
 
         /// <summary>
         /// PERFORMANCE OPTIMIZATION: Semaphore for ERA connection throttling
@@ -147,16 +146,16 @@ namespace eGrants.Services
             ICommonRepository commonRepository,
             IeGrantsService eGrantsService,
             IEraGrantFolderPushService eraGrantFolderPushService = null,
-            IOptions<EraGrantFolderPushOptions> eraGrantFolderPushOptions = null,
-            AppDbContext context = null)
+            AppDbContext context = null,
+            IConfiguration configuration = null)
         {
             _documentRepository = DocumentRepository;
             _sessionInfoService = sessionInfoService;
             _commonRepository = commonRepository;
             _eGrantsService = eGrantsService;
             _eraGrantFolderPushService = eraGrantFolderPushService;
-            _eraGrantFolderPushOptions = eraGrantFolderPushOptions?.Value ?? new EraGrantFolderPushOptions();
             _context = context;
+            _configuration = configuration;
         }
 
         private static string ResolveEffectiveIc(SessionInfo session)
@@ -449,7 +448,7 @@ namespace eGrants.Services
                         applId,
                         categoryId,
                         subCategory,
-                        docName,
+                        filePath,
                         sessionInfo,
                         "doc_create_by_ddrop");
                 }
@@ -517,7 +516,7 @@ string admin_code,
                         appl_id,
                         category_id,
                         sub_category,
-                        docName,
+                        filePath,
                         sessionInfo,
                         "doc_create_by_file");
                 }
@@ -575,7 +574,7 @@ string admin_code,
 
                     await TryQueueExistingDocumentAsync(
                         docId,
-                        docName,
+                        filePath,
                         sessionInfo,
                         "doc_upload_by_ddrop");
                 }
@@ -643,7 +642,7 @@ string admin_code,
 
                     await TryQueueExistingDocumentAsync(
                         docId,
-                        docName,
+                        filePath,
                         sessionInfo,
                         "doc_upload_by_file");
                 }
@@ -665,9 +664,9 @@ string admin_code,
             return result;
         }
 
-        private async Task TryQueueExistingDocumentAsync(
+        public async Task TryQueueExistingDocumentAsync(
             int documentId,
-            string fileName,
+            string filePath,
             SessionInfo sessionInfo,
             string sourceAction)
         {
@@ -688,7 +687,7 @@ string admin_code,
                     doc.appl_id.Value,
                     doc.category_id.Value,
                     doc.sub_category_name ?? string.Empty,
-                    fileName,
+                    filePath,
                     sessionInfo,
                     sourceAction);
             }
@@ -1692,12 +1691,12 @@ string admin_code,
             }
         }
 
-        private async Task TryQueueForEraGrantFolderAsync(
+        public async Task TryQueueForEraGrantFolderAsync(
             int documentId,
             int applId,
             int categoryId,
             string subCategory,
-            string fileName,
+            string filePath,
             SessionInfo sessionInfo,
             string sourceAction)
         {
@@ -1708,23 +1707,25 @@ string admin_code,
 
             try
             {
+                var fileName = Path.GetFileName(filePath);
+                var fileUrl = GetQueueFileUrl(fileName, sourceAction);
+
                 await _eraGrantFolderPushService.QueueDocumentAsync(new EraGrantFolderQueueRequest
                 {
                     DocumentId = documentId,
                     ApplId = applId,
                     CategoryId = categoryId,
                     SubCategory = subCategory ?? string.Empty,
-                    FileName = fileName ?? string.Empty,
+                    FileName = fileName,
+                    FilePath = fileUrl,
                     UploadedByUserId = sessionInfo?.UserId ?? string.Empty,
                     Ic = sessionInfo?.Ic ?? string.Empty,
                     SourceAction = sourceAction,
                     UploadedOnUtc = DateTime.UtcNow
                 });
 
-                if (_eraGrantFolderPushOptions.ProcessImmediatelyOnQueue)
-                {
-                    await _eraGrantFolderPushService.ProcessDocumentAsync(documentId);
-                }
+                // Sending is deferred to a future scheduled job.
+                // await _eraGrantFolderPushService.ProcessDocumentAsync(documentId);
             }
             catch (Exception ex)
             {
@@ -1733,6 +1734,39 @@ string admin_code,
                     "Failed to queue document {DocumentId} for scheduled eRA grant-folder push.",
                     documentId);
             }
+        }
+
+        private string GetQueueFileUrl(string fileName, string sourceAction)
+        {
+            var baseUrl = _configuration?["AppSettings:imageServerUrl"];
+            var pathSetting = sourceAction?.ToLowerInvariant() switch
+            {
+                "doc_create_by_file" or "doc_create_by_ddrop" or "doc_create_pdf_by_file" or "doc_create_pdf_by_ddrop"
+                    => "AppSettings:egrantsDocNewRelativePath",
+                "doc_upload_by_file" or "doc_upload_by_ddrop" or "doc_upload_pdf_by_file" or "doc_upload_pdf_by_ddrop"
+                    => "AppSettings:egrantsDocModifyRelativePath",
+                _ => throw new ArgumentException("The upload action does not identify a document URL path.", nameof(sourceAction))
+            };
+            var relativePath = _configuration?[pathSetting];
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var imageServer)
+                || (imageServer.Scheme != Uri.UriSchemeHttps && imageServer.Scheme != Uri.UriSchemeHttp)
+                || !string.IsNullOrEmpty(imageServer.Query) || !string.IsNullOrEmpty(imageServer.Fragment)
+                || string.IsNullOrWhiteSpace(relativePath) || string.IsNullOrWhiteSpace(fileName)
+                || relativePath.Contains('\\') || Uri.TryCreate(relativePath, UriKind.Absolute, out _))
+            {
+                throw new InvalidOperationException("A valid image-server URL, relative document URL path, and file name are required for queueing.");
+            }
+
+            var baseUri = new Uri(imageServer.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
+            var folderUri = new Uri(baseUri, relativePath.Trim('/') + "/");
+            if (!string.Equals(baseUri.Host, folderUri.Host, StringComparison.OrdinalIgnoreCase)
+                || baseUri.Port != folderUri.Port || baseUri.Scheme != folderUri.Scheme
+                || !string.IsNullOrEmpty(folderUri.Query) || !string.IsNullOrEmpty(folderUri.Fragment))
+            {
+                throw new InvalidOperationException("The document URL path must remain on the configured image server.");
+            }
+
+            return new Uri(folderUri, Uri.EscapeDataString(fileName)).AbsoluteUri;
         }
 
         public async Task<List<DocumentInformation>> GetDocInfo(int docId)

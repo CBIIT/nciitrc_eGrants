@@ -12,6 +12,8 @@ namespace eGrants.Models
 
         public string FileName { get; set; } = string.Empty;
 
+        public string FilePath { get; set; } = string.Empty;
+
         public string UploadedByUserId { get; set; } = string.Empty;
 
         public string Ic { get; set; } = string.Empty;

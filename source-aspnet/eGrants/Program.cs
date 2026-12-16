@@ -188,7 +188,8 @@ builder.Services.AddHttpClient("EraGrantFolderPush", (serviceProvider, client) =
     client.Timeout = TimeSpan.FromSeconds(Math.Max(10, options.TimeoutSeconds));
 });
 builder.Services.AddScoped<IEraGrantFolderPushService, EraGrantFolderPushService>();
-builder.Services.AddHostedService<EraGrantFolderPushWorker>();
+// Sending is deferred to a future scheduled job, not the web application.
+// builder.Services.AddHostedService<EraGrantFolderPushWorker>();
 
 // Session configuration
 builder.Services.AddDistributedMemoryCache(); // Required for session
