@@ -52,7 +52,8 @@ the launching process after changing persistent Windows environment variables.
 
 | Setting | Meaning |
 | --- | --- |
-| `DB_SERVER`, `DB_DATABASE` | Defaults to the supplied SQL Server instance and EIM |
+| `ASPNETCORE_ENVIRONMENT` | Selects the SQL Server, as in the eGrants app: `Development` (also used when unset or `Local`), `Test`, `Staging`, or `Production`. Any other value fails at startup unless `DB_SERVER` is set |
+| `DB_SERVER`, `DB_DATABASE` | `DB_SERVER` optionally overrides the server chosen from `ASPNETCORE_ENVIRONMENT`; `DB_DATABASE` defaults to EIM |
 | `DB_USER`, `DB_PASSWORD` | Required nonempty environment variables for the SQL login |
 | `DB_TRUST_SERVER_CERTIFICATE` | Defaults to `no`; the supplied connection used `yes`. Use `yes` only with DBA approval, or install the trusted SQL Server CA |
 | `ERA_CERT_PATH` | Defaults to `C:\utils\cert\2027\egrants-web-stage_nci_nih_gov.pfx` |
@@ -62,7 +63,7 @@ the launching process after changing persistent Windows environment variables.
 | `ERA_CONTENT_TYPE` | Defaults to `text/plain`, matching the working script; confirm the service's required MIME type before changing |
 | `ERA_TIMEOUT_SECONDS` | Socket read timeout, default 120 seconds; connection timeout is 15 seconds, not a total run deadline |
 | `ERA_CA_BUNDLE` | Optional trusted PEM CA bundle for internal HTTPS certificates; server verification is never disabled |
-| `SOURCE_BASE_URL` | Trusted download host/port, default `https://egrants-web-dev.nci.nih.gov`; never used to build missing row URLs |
+| `SOURCE_BASE_URL` | Trusted download host/port that each row's file_path must match. Defaults by `ASPNETCORE_ENVIRONMENT`: Development `https://egrants-web-dev.nci.nih.gov`, Test `https://egrants-web-test.nci.nih.gov`, Staging `https://egrants-web-stage.nci.nih.gov`, Production `https://egrants.nci.nih.gov`; setting this overrides it. Never used to build missing row URLs |
 | `SOURCE_CA_BUNDLE` | Optional PEM CA bundle for source HTTPS downloads, separate from the eRA service CA |
 | `QUEUE_PENDING_STATUS` | Only eligible status, default `Pending`; `Retry` rows are not selected |
 | `QUEUE_BATCH_SIZE` | Maximum records per run, default 100 |

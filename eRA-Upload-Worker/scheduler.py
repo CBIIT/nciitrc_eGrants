@@ -24,6 +24,20 @@ from sqlalchemy.pool import NullPool
 LOGGER = logging.getLogger("era_scheduler")
 DEFAULT_BASE_URL = "https://services.internal.stage.era.nih.gov/grantfolder/api/eadditions/upload"
 DEFAULT_CERT = r"C:\utils\cert\2027\egrants-web-stage_nci_nih_gov.pfx"
+# Keys match the eGrants app's ASPNETCORE_ENVIRONMENT values (casefolded).
+DATABASE_SERVERS = {
+    "development": r"NCIDB-D687-V.nci.nih.gov\MSSQLEGRANTSD,52000",
+    "test": r"NCIDB-Q389-V.nci.nih.gov\MSSQLEGRANTSQ,53500",
+    "staging": r"NCIDB-S390-V.nci.nih.gov\MSSQLEGRANTSQ,55900",
+    "production": r"NCIDB-P391-V.nci.nih.gov\MSSQLEGRANTSQ,59000",
+}
+# Hosts allowed for each row's file_path; the eGrants app's imageServerUrl per environment.
+SOURCE_BASE_URLS = {
+    "development": "https://egrants-web-dev.nci.nih.gov",
+    "test": "https://egrants-web-test.nci.nih.gov",
+    "staging": "https://egrants-web-stage.nci.nih.gov",
+    "production": "https://egrants.nci.nih.gov",
+}
 
 
 @dataclass(frozen=True)
@@ -46,7 +60,15 @@ class Config:
 
     @classmethod
     def from_environment(cls) -> Config:
-        server = os.getenv("DB_SERVER", r"NCIDB-D687-V.nci.nih.gov\MSSQLEGRANTSD,52000")
+        environment = os.getenv("ASPNETCORE_ENVIRONMENT", "").strip().casefold()
+        if environment in {"", "local"}:
+            environment = "development"
+        server = os.getenv("DB_SERVER") or DATABASE_SERVERS.get(environment)
+        if not server:
+            raise ValueError(
+                "ASPNETCORE_ENVIRONMENT must be one of Development, Test, Staging, or Production "
+                "(or set DB_SERVER explicitly)"
+            )
         parts = [
             f"SERVER={odbc_value(server)}",
             f"DATABASE={odbc_value(os.getenv('DB_DATABASE', 'EIM'))}",
@@ -73,7 +95,7 @@ class Config:
             retry_seconds=int(os.getenv("QUEUE_RETRY_SECONDS", "300")),
             timeout_seconds=int(os.getenv("ERA_TIMEOUT_SECONDS", "120")),
             ca_bundle=os.getenv("ERA_CA_BUNDLE", ""),
-            source_base_url=os.getenv("SOURCE_BASE_URL", "https://egrants-web-dev.nci.nih.gov"),
+            source_base_url=os.getenv("SOURCE_BASE_URL") or SOURCE_BASE_URLS.get(environment, SOURCE_BASE_URLS["development"]),
             source_ca_bundle=os.getenv("SOURCE_CA_BUNDLE", ""),
         )
         if min(config.batch_size, config.max_attempts, config.retry_seconds, config.timeout_seconds) < 1:

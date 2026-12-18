@@ -356,6 +356,46 @@ class SchedulerTests(unittest.TestCase):
         self.assertNotIn("Trusted_Connection", config.connection_string)
         self.assertEqual(config.pending_status, "Pending")
 
+    def test_database_server_follows_environment(self):
+        base = {"DB_USER": "u", "DB_PASSWORD": "p", "CERT_PASSWORD": "c"}
+        cases = {
+            "Test": r"NCIDB-Q389-V.nci.nih.gov\MSSQLEGRANTSQ,53500",
+            "staging": r"NCIDB-S390-V.nci.nih.gov\MSSQLEGRANTSQ,55900",
+            "Production": r"NCIDB-P391-V.nci.nih.gov\MSSQLEGRANTSQ,59000",
+            "Development": r"NCIDB-D687-V.nci.nih.gov\MSSQLEGRANTSD,52000",
+            "": r"NCIDB-D687-V.nci.nih.gov\MSSQLEGRANTSD,52000",
+        }
+        for name, server in cases.items():
+            with self.subTest(environment=name), patch.dict(
+                "os.environ", {**base, "ASPNETCORE_ENVIRONMENT": name}, clear=True
+            ):
+                self.assertIn("SERVER={" + server + "}", Config.from_environment().connection_string)
+
+    def test_source_base_url_follows_environment_unless_overridden(self):
+        base = {"DB_USER": "u", "DB_PASSWORD": "p", "CERT_PASSWORD": "c"}
+        cases = {
+            "Test": "https://egrants-web-test.nci.nih.gov",
+            "Staging": "https://egrants-web-stage.nci.nih.gov",
+            "Production": "https://egrants.nci.nih.gov",
+            "": "https://egrants-web-dev.nci.nih.gov",
+        }
+        for name, url in cases.items():
+            with self.subTest(environment=name), patch.dict(
+                "os.environ", {**base, "ASPNETCORE_ENVIRONMENT": name}, clear=True
+            ):
+                self.assertEqual(Config.from_environment().source_base_url, url)
+        with patch.dict("os.environ", {**base, "ASPNETCORE_ENVIRONMENT": "Test",
+                                       "SOURCE_BASE_URL": "https://custom.example"}, clear=True):
+            self.assertEqual(Config.from_environment().source_base_url, "https://custom.example")
+
+    def test_db_server_overrides_environment_and_unknown_environment_fails(self):
+        base = {"DB_USER": "u", "DB_PASSWORD": "p", "CERT_PASSWORD": "c"}
+        with patch.dict("os.environ", {**base, "ASPNETCORE_ENVIRONMENT": "Test", "DB_SERVER": "custom,1"}, clear=True):
+            self.assertIn("SERVER={custom,1}", Config.from_environment().connection_string)
+        with patch.dict("os.environ", {**base, "ASPNETCORE_ENVIRONMENT": "Qa"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "ASPNETCORE_ENVIRONMENT"):
+                Config.from_environment()
+
     def test_old_certificate_variable_does_not_replace_cert_password(self):
         with patch.dict("os.environ", {
             "DB_USER": "test-user", "DB_PASSWORD": "test-password", "ERA_CERT_PASSWORD": "unused"
