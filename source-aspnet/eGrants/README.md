@@ -48,6 +48,8 @@ Configure `EraGrantFolderPush` settings in app configuration:
   (default: `grantfolder/api/eadditions/upload/{docType}/{applId}/{user}`)
 - If `EraUrlBase` is empty, the service falls back to `AppSettings:eraUrlBase`
   (environment-specific in `appsettings.{Environment}.json`)
+- Development and Test use `https://services.internal.stage.era.nih.gov/` as their
+  eRA base URL, matching Local and Staging. Production keeps its production URL.
 - The retained sender code uses SSL client-certificate authentication via
   `AppSettings:certPath` + `AppSettings:certPass`.
 - The retained sender uses the default .NET/system proxy settings for the application
