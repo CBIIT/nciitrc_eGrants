@@ -62,6 +62,7 @@ namespace eGrants.Services
                     {
                         searchByStrViewModel = await eGrantsSearchResults(searchString, grantId, "", applId, currentPage, sessionInfo, searchByStrViewModel, true);
                         completed = true;
+                        break;
                     }
                     catch (Exception ex)
                     {
@@ -70,17 +71,29 @@ namespace eGrants.Services
                     }
                 }
                 if (!completed)
-                    throw exceptionKeeper;
+                {
+                    _logger?.LogError(exceptionKeeper, "Failed to load eGrants search results after retries. SearchString={SearchString}", searchString);
+                    searchByStrViewModel.Message = "No data found for the search";
+                    searchByStrViewModel.grantlayer = null;
+                }
             }
 
             if (searchByStrViewModel.grantlayerproperty != null)
             {
                 // show pagination
-                searchByStrViewModel.Pagination = await LoadPagination(
-                        searchString,
-                        sessionInfo.Ic,
-                        sessionInfo.UserId,
-                        string.Empty);
+                try
+                {
+                    searchByStrViewModel.Pagination = await LoadPagination(
+                            searchString,
+                            sessionInfo.Ic,
+                            sessionInfo.UserId,
+                            string.Empty);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError(ex, "Failed to load pagination for search string {SearchString}", searchString);
+                    searchByStrViewModel.Pagination = new List<Pagination>();
+                }
             }
             else
             {
@@ -628,11 +641,19 @@ namespace eGrants.Services
                 if (loadPagination)
                 {
                     // show pagination
-                    searchByStrViewModel.Pagination = await _eGrantRepository.LoadPaginationAsync(
-                        searchString,
-                        sessionInfo.Ic,
-                        sessionInfo.UserId,
-                        string.Empty);
+                    try
+                    {
+                        searchByStrViewModel.Pagination = await _eGrantRepository.LoadPaginationAsync(
+                            searchString,
+                            sessionInfo.Ic,
+                            sessionInfo.UserId,
+                            string.Empty);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger?.LogError(ex, "Failed to load pagination for search string {SearchString}", searchString);
+                        searchByStrViewModel.Pagination = new List<Pagination>();
+                    }
                 }
             }
             else
@@ -647,7 +668,15 @@ namespace eGrants.Services
             }
 
             // every appl with > 1 person from IRDB will be in the response
-            var mpi_info = await GetAllMPIInfo(applList.Select(al => al.appl_id).ToList());
+            var mpi_info = new Dictionary<string, List<PersonContact>>();
+            try
+            {
+                mpi_info = await GetAllMPIInfo(applList.Select(al => al.appl_id).ToList());
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Failed to load MPI info.");
+            }
             PopulateMPIIntoGrants(grantList, applList, mpi_info);
 
             appllayerproperty = applList;
@@ -758,6 +787,9 @@ namespace eGrants.Services
                 return results;
 
             List<PersonInvolvement> personInvolvements = await _eGrantRepository.GetAllMPIInfo(applIds);
+
+            if (personInvolvements == null || personInvolvements.Count == 0)
+                return results;
 
             foreach (PersonInvolvement personInvolvement in personInvolvements)
             {

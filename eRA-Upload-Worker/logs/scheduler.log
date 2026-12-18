@@ -1,0 +1,17 @@
+2026-12-16 17:35:04,996Z ERROR Job aborted (OperationalError). Check configuration/database; reconcile processing rows before retrying.
+2026-12-16 17:38:11,471Z ERROR Job aborted (OperationalError). SQLSTATE=08001. SQL Server certificate is not trusted. Install the trusted SQL Server CA or consult your DBA. No automatic replay; reconcile any Processing rows before requeueing.
+2026-12-16 17:38:45,742Z INFO Database connection check succeeded. No queue records were read or changed.
+2026-12-16 17:39:22,056Z INFO queue_id=35 status=Failed
+2026-12-16 17:39:22,056Z INFO Run finished: processed=1 unsuccessful=1
+2026-12-16 17:43:18,379Z INFO queue_id=36 status=Retry
+2026-12-16 17:43:18,381Z INFO Run finished: processed=1 unsuccessful=1
+2026-12-16 17:44:26,342Z INFO Run finished: processed=0 unsuccessful=0
+2026-12-16 17:46:08,758Z INFO Run finished: processed=0 unsuccessful=0
+2026-12-16 21:02:54,101Z INFO queue_id=37 status=Failed
+2026-12-16 21:02:54,102Z INFO Run finished: processed=1 unsuccessful=1
+2026-12-17 13:43:15,614Z INFO Database connection check succeeded. No queue records were read or changed.
+2026-12-17 13:44:07,118Z INFO queue_id=38 status=Failed
+2026-12-17 13:44:07,120Z INFO Run finished: processed=1 unsuccessful=1
+2026-12-17 13:56:25,819Z INFO queue_id=38 status=Failed
+2026-12-17 13:56:25,820Z INFO Run finished: processed=1 unsuccessful=1
+2026-12-17 14:44:10,942Z ERROR Job aborted (OperationalError). SQLSTATE=08001. SQL Server certificate is not trusted. Install the trusted SQL Server CA or consult your DBA. No automatic replay; reconcile any Processing rows before requeueing.

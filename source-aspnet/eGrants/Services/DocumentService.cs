@@ -91,7 +91,9 @@ namespace eGrants.Services
         private readonly ISessionInfoService _sessionInfoService;
         private readonly ICommonRepository _commonRepository;
         private readonly IeGrantsService _eGrantsService;
+        private readonly IEraGrantFolderPushService _eraGrantFolderPushService;
         private readonly AppDbContext _context;
+        private readonly IConfiguration _configuration;
 
         /// <summary>
         /// PERFORMANCE OPTIMIZATION: Semaphore for ERA connection throttling
@@ -138,14 +140,27 @@ namespace eGrants.Services
         private static readonly object _standardClientLock = new object();
 
         // Constructor that initializes the repository via dependency injection
-        public DocumentService(IDocumentRepository DocumentRepository, ISessionInfoService sessionInfoService, ICommonRepository commonRepository,
-            IeGrantsService eGrantsService, AppDbContext context = null)
+        public DocumentService(
+            IDocumentRepository DocumentRepository,
+            ISessionInfoService sessionInfoService,
+            ICommonRepository commonRepository,
+            IeGrantsService eGrantsService,
+            IEraGrantFolderPushService eraGrantFolderPushService = null,
+            AppDbContext context = null,
+            IConfiguration configuration = null)
         {
             _documentRepository = DocumentRepository;
             _sessionInfoService = sessionInfoService;
             _commonRepository = commonRepository;
             _eGrantsService = eGrantsService;
+            _eraGrantFolderPushService = eraGrantFolderPushService;
             _context = context;
+            _configuration = configuration;
+        }
+
+        private static string ResolveEffectiveIc(SessionInfo session)
+        {
+            return session.Ic ?? string.Empty;
         }
 
         /// <summary>
@@ -264,14 +279,54 @@ namespace eGrants.Services
                      Convert.ToString(session.Ic),
                     Convert.ToString(session.UserId));
                 }
-                catch (Exception ex)
+                catch (SqlException ex) when (IsTransient(ex))
                 {
+                    // Only transient SQL faults (timeouts, deadlocks, connection drops) are
+                    // worth retrying. Non-transient errors must surface immediately so real
+                    // problems (e.g. a stored procedure returning an unexpected result shape)
+                    // are not masked by repeated retries.
                     lastException = ex;
                     attempt++;
+                    Log.Warning(
+                        ex,
+                        "Transient SQL error loading documents for ApplId={ApplId} (attempt {Attempt}/{MaxRetries}).",
+                        applId,
+                        attempt,
+                        maxRetries);
                 }
             }
 
             throw lastException ?? new Exception("Unknown error occurred while loading documents.");
+        }
+
+        /// <summary>
+        /// Determines whether a <see cref="SqlException"/> represents a transient fault
+        /// (timeout, deadlock, or a connection-level failure) that is safe to retry.
+        /// </summary>
+        private static bool IsTransient(SqlException ex)
+        {
+            // -2   : timeout expired
+            // 1205 : deadlock victim
+            // 4060, 40197, 40501, 40613, 49918, 49919, 49920, 11001 : connection/availability faults
+            foreach (SqlError error in ex.Errors)
+            {
+                switch (error.Number)
+                {
+                    case -2:
+                    case 1205:
+                    case 4060:
+                    case 40197:
+                    case 40501:
+                    case 40613:
+                    case 49918:
+                    case 49919:
+                    case 49920:
+                    case 11001:
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         public async Task<List<former_appls>> loadFormerAppls(int grantId)
@@ -317,8 +372,9 @@ namespace eGrants.Services
 
             int? applId = eDocViewModel.ApplId;
             eDocViewModel.AdminCodeList = await _commonRepository.LoadAdminCodes();
-            eDocViewModel.CategoryList = await _documentRepository.LoadCategories(sessionInfo.Ic);
-            eDocViewModel.MaxCategoryId = await _documentRepository.GetMaxCategoryId(sessionInfo.Ic);
+            var effectiveIc = ResolveEffectiveIc(sessionInfo);
+            eDocViewModel.CategoryList = await _documentRepository.LoadCategories(effectiveIc);
+            eDocViewModel.MaxCategoryId = await _documentRepository.GetMaxCategoryId(effectiveIc);
             eDocViewModel.SubCategoryList = await _documentRepository.LoadSubCategoryList();
 
             eDocViewModel.GrantYearList = await _eGrantsService.LoadApplsByApplid(applId);
@@ -333,8 +389,8 @@ namespace eGrants.Services
             {
                 Act = "Add",
                 AdminCodeList = await _commonRepository.LoadAdminCodes(),
-                CategoryList = await _documentRepository.LoadCategories(sessionInfo.Ic),
-                MaxCategoryId = await _documentRepository.GetMaxCategoryId(sessionInfo.Ic),
+                CategoryList = await _documentRepository.LoadCategories(ResolveEffectiveIc(sessionInfo)),
+                MaxCategoryId = await _documentRepository.GetMaxCategoryId(ResolveEffectiveIc(sessionInfo)),
                 SubCategoryList = await _documentRepository.LoadSubCategoryList(),
                 PreviousUrl = previousUrl
             };
@@ -367,7 +423,7 @@ namespace eGrants.Services
                        subCategory,
                   docDate,
                 fileExtension,
-                         sessionInfo.Ic,
+                         ResolveEffectiveIc(sessionInfo),
                        sessionInfo.UserId);
 
                     docName = Convert.ToString(documentId) + fileExtension;
@@ -386,6 +442,15 @@ namespace eGrants.Services
                     result.Url = fileUrl;
                     result.Message = "Done! New document has been created";
                     result.DocumentId = documentId;
+
+                    await TryQueueForEraGrantFolderAsync(
+                        documentId,
+                        applId,
+                        categoryId,
+                        subCategory,
+                        filePath,
+                        sessionInfo,
+                        "doc_create_by_ddrop");
                 }
                 catch (Exception ex)
                 {
@@ -425,7 +490,7 @@ string admin_code,
 
                     var document_id = _documentRepository.GetDocID(appl_id, category_id, sub_category,
                     doc_date, fileExtension,
-                      sessionInfo.Ic, sessionInfo.UserId);
+                      ResolveEffectiveIc(sessionInfo), sessionInfo.UserId);
 
                     docName = Convert.ToString(document_id) + fileExtension;
 
@@ -444,6 +509,16 @@ string admin_code,
 
                     result.Url = sessionInfo.ImageServerUrl + sessionInfo.EgrantsDocNewRelativePath + Convert.ToString(docName);
                     result.Message = "Done! New document has been created";
+                    result.DocumentId = document_id;
+
+                    await TryQueueForEraGrantFolderAsync(
+                        document_id,
+                        appl_id,
+                        category_id,
+                        sub_category,
+                        filePath,
+                        sessionInfo,
+                        "doc_create_by_file");
                 }
                 catch (Exception ex)
                 {
@@ -477,7 +552,7 @@ string admin_code,
                  string.Empty,
                     Convert.ToString(docId),
                   fileExtension,
-                    sessionInfo.Ic,
+                    ResolveEffectiveIc(sessionInfo),
               sessionInfo.UserId);
 
  #if DEBUG
@@ -496,6 +571,12 @@ string admin_code,
                     result.Success = true;
                     result.Url = fileUrl;
                     result.Message = "Done! New document has been created";
+
+                    await TryQueueExistingDocumentAsync(
+                        docId,
+                        filePath,
+                        sessionInfo,
+                        "doc_upload_by_ddrop");
                 }
                 catch (Exception ex)
                 {
@@ -534,7 +615,7 @@ string admin_code,
                       string.Empty,
                               Convert.ToString(docId),
                         fileExtension,
-                             sessionInfo.Ic,
+                             ResolveEffectiveIc(sessionInfo),
                        sessionInfo.UserId);
 
                     docName = Convert.ToString(docId) + fileExtension;
@@ -558,6 +639,12 @@ string admin_code,
                     result.Url = fileUrl;
                     result.Message = "Done! New document has been created";
                     result.DocumentId = docId;
+
+                    await TryQueueExistingDocumentAsync(
+                        docId,
+                        filePath,
+                        sessionInfo,
+                        "doc_upload_by_file");
                 }
                 catch (Exception ex)
                 {
@@ -566,6 +653,7 @@ string admin_code,
                     result.Message = "ERROR:" + ex.Message;
                 }
             }
+
             else
             {
                 result.Success = false;
@@ -574,6 +662,41 @@ string admin_code,
             }
 
             return result;
+        }
+
+        public async Task TryQueueExistingDocumentAsync(
+            int documentId,
+            string filePath,
+            SessionInfo sessionInfo,
+            string sourceAction)
+        {
+            try
+            {
+                var docInfo = await _documentRepository.GetDocInfo(documentId);
+                var doc = docInfo?.FirstOrDefault();
+                if (doc?.appl_id == null || doc.category_id == null)
+                {
+                    Log.Warning(
+                        "Skipping queue for existing document {DocumentId}; appl/category metadata not found.",
+                        documentId);
+                    return;
+                }
+
+                await TryQueueForEraGrantFolderAsync(
+                    documentId,
+                    doc.appl_id.Value,
+                    doc.category_id.Value,
+                    doc.sub_category_name ?? string.Empty,
+                    filePath,
+                    sessionInfo,
+                    sourceAction);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex,
+                    "Failed to queue existing document {DocumentId} for scheduled eRA grant-folder push.",
+                    documentId);
+            }
         }
 
         public async Task DocIndexModifyAsync(string act, int applId, int categoryId, string subCategory, string docDate, string docIds, SessionInfo sessionInfo)
@@ -588,7 +711,7 @@ string admin_code,
         docDate,
             docIds,
             string.Empty,
-      sessionInfo.Ic,
+      ResolveEffectiveIc(sessionInfo),
      sessionInfo.UserId);
                    });
         }
@@ -1566,6 +1689,84 @@ string admin_code,
                 Log.Error(ex, "Error reporting document error. DocId={DocId}, User={UserId}", docId, userId);
                 throw;
             }
+        }
+
+        public async Task TryQueueForEraGrantFolderAsync(
+            int documentId,
+            int applId,
+            int categoryId,
+            string subCategory,
+            string filePath,
+            SessionInfo sessionInfo,
+            string sourceAction)
+        {
+            if (_eraGrantFolderPushService == null)
+            {
+                return;
+            }
+
+            try
+            {
+                var fileName = Path.GetFileName(filePath);
+                var fileUrl = GetQueueFileUrl(fileName, sourceAction);
+
+                await _eraGrantFolderPushService.QueueDocumentAsync(new EraGrantFolderQueueRequest
+                {
+                    DocumentId = documentId,
+                    ApplId = applId,
+                    CategoryId = categoryId,
+                    SubCategory = subCategory ?? string.Empty,
+                    FileName = fileName,
+                    FilePath = fileUrl,
+                    UploadedByUserId = sessionInfo?.UserId ?? string.Empty,
+                    Ic = sessionInfo?.Ic ?? string.Empty,
+                    SourceAction = sourceAction,
+                    UploadedOnUtc = DateTime.UtcNow
+                });
+
+                // Sending is deferred to a future scheduled job.
+                // await _eraGrantFolderPushService.ProcessDocumentAsync(documentId);
+            }
+            catch (Exception ex)
+            {
+                // Queueing failure should never block user upload; log and continue.
+                Log.Warning(ex,
+                    "Failed to queue document {DocumentId} for scheduled eRA grant-folder push.",
+                    documentId);
+            }
+        }
+
+        private string GetQueueFileUrl(string fileName, string sourceAction)
+        {
+            var baseUrl = _configuration?["AppSettings:imageServerUrl"];
+            var pathSetting = sourceAction?.ToLowerInvariant() switch
+            {
+                "doc_create_by_file" or "doc_create_by_ddrop" or "doc_create_pdf_by_file" or "doc_create_pdf_by_ddrop"
+                    => "AppSettings:egrantsDocNewRelativePath",
+                "doc_upload_by_file" or "doc_upload_by_ddrop" or "doc_upload_pdf_by_file" or "doc_upload_pdf_by_ddrop"
+                    => "AppSettings:egrantsDocModifyRelativePath",
+                _ => throw new ArgumentException("The upload action does not identify a document URL path.", nameof(sourceAction))
+            };
+            var relativePath = _configuration?[pathSetting];
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var imageServer)
+                || (imageServer.Scheme != Uri.UriSchemeHttps && imageServer.Scheme != Uri.UriSchemeHttp)
+                || !string.IsNullOrEmpty(imageServer.Query) || !string.IsNullOrEmpty(imageServer.Fragment)
+                || string.IsNullOrWhiteSpace(relativePath) || string.IsNullOrWhiteSpace(fileName)
+                || relativePath.Contains('\\') || Uri.TryCreate(relativePath, UriKind.Absolute, out _))
+            {
+                throw new InvalidOperationException("A valid image-server URL, relative document URL path, and file name are required for queueing.");
+            }
+
+            var baseUri = new Uri(imageServer.AbsoluteUri.TrimEnd('/') + "/", UriKind.Absolute);
+            var folderUri = new Uri(baseUri, relativePath.Trim('/') + "/");
+            if (!string.Equals(baseUri.Host, folderUri.Host, StringComparison.OrdinalIgnoreCase)
+                || baseUri.Port != folderUri.Port || baseUri.Scheme != folderUri.Scheme
+                || !string.IsNullOrEmpty(folderUri.Query) || !string.IsNullOrEmpty(folderUri.Fragment))
+            {
+                throw new InvalidOperationException("The document URL path must remain on the configured image server.");
+            }
+
+            return new Uri(folderUri, Uri.EscapeDataString(fileName)).AbsoluteUri;
         }
 
         public async Task<List<DocumentInformation>> GetDocInfo(int docId)
