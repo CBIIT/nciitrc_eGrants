@@ -60,6 +60,11 @@ namespace EmailConcatenation.Converters
                 return null;
 
             var renderer = new ChromePdfRenderer();
+            // EGRANTS-1402: US Letter, and scale content down to the page width only when it is wider
+            // than the page (e.g. wide tables) instead of cutting it off on the right. "Automatic"
+            // leaves normal-width emails at 100%; "AutomaticFit" would shrink every email.
+            renderer.RenderingOptions.PaperSize = IronPdf.Rendering.PdfPaperSize.Letter;
+            renderer.RenderingOptions.FitToPaperMode = IronPdf.Engines.Chrome.FitToPaperModes.Automatic;
 
             var messageHtmlAsHtml = content.Message.BodyHtml;
             if (string.IsNullOrWhiteSpace(messageHtmlAsHtml))
@@ -67,6 +72,8 @@ namespace EmailConcatenation.Converters
                 var simpleConverter = new FormattedTextConverter();
                 return simpleConverter.ToPdfDocument(content);
             }
+
+            messageHtmlAsHtml = EmailHtmlPreparer.Prepare(messageHtmlAsHtml);
 
             var htmlWithMeta = InsertEmailMeta(messageHtmlAsHtml, content.Message);
 
