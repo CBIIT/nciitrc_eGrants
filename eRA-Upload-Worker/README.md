@@ -58,7 +58,7 @@ the launching process after changing persistent Windows environment variables.
 | `ERA_CERT_PATH` | Defaults to `C:\utils\cert\2027\egrants-web-stage_nci_nih_gov.pfx` |
 | `CERT_PASSWORD` | Required environment variable for the PFX password (empty only for an unencrypted PFX); replaces ERA_CERT_PASSWORD |
 | `ERA_BASE_URL` | Trusted service URL used only to validate the host/port of each row's push_endpoint_url, never to build upload URLs |
-| `ERA_DOC_LABEL`, `ERA_COMMENTS` | Multipart text fields; defaults `Application Update` and empty |
+| `ERA_DOC_LABEL`, `ERA_COMMENTS` | Fallback `docLabel`/`comments` multipart values, used only when the row's `doc_label`/`upload_comments` is null or blank; defaults `Application Update` and empty |
 | `ERA_CONTENT_TYPE` | Defaults to `text/plain`, matching the working script; confirm the service's required MIME type before changing |
 | `ERA_TIMEOUT_SECONDS` | Socket read timeout, default 120 seconds; connection timeout is 15 seconds, not a total run deadline |
 | `ERA_CA_BUNDLE` | Optional trusted PEM CA bundle for internal HTTPS certificates; server verification is never disabled |
@@ -103,7 +103,9 @@ A nonempty `push_endpoint_url` is required and used unchanged, with no appended
 segments and no fallback URL. URLs must use HTTPS and the same host/port as `ERA_BASE_URL`.
 Redirects are not followed. Each request sends `docLabel`, `comments`, and the
 binary `uploadFile` multipart part read from `file_path`, with the basename of
-`file_name` (or the source filename if file_name is empty). The PFX is
+`file_name` (or the source filename if file_name is empty). `docLabel` and `comments`
+come from the row's `doc_label` and `upload_comments` columns (written by the eGrants
+app), falling back to ERA_DOC_LABEL/ERA_COMMENTS when blank. The PFX is
 loaded by `requests-pkcs12`; no unencrypted private key is exported to a file.
 Files are uploaded one at a time and buffered in memory; allow memory for the
 largest document plus its multipart encoding.

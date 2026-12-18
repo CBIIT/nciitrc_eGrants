@@ -134,6 +134,8 @@ class QueueItem:
     file_path: str | None
     push_endpoint_url: str | None
     retry_count: int
+    doc_label: str | None = None
+    upload_comments: str | None = None
 
 
 @dataclass(frozen=True)
@@ -209,7 +211,8 @@ class QueueStore:
                 modified_on_utc = SYSUTCDATETIME(), next_attempt_on_utc = NULL
             OUTPUT inserted.queue_id, inserted.appl_id, inserted.era_doctype_code,
                 inserted.uploaded_by_userid, inserted.file_name, inserted.file_path,
-                inserted.push_endpoint_url, inserted.retry_count;
+                inserted.push_endpoint_url, inserted.retry_count,
+                inserted.doc_label, inserted.upload_comments;
         """), {"pending_status": self.config.pending_status, "max_attempts": self.config.max_attempts}) as result:
             row = result.fetchone()
             return QueueItem(*row) if row is not None else None
@@ -299,7 +302,10 @@ class Uploader:
         try:
             with self.session.post(
                 endpoint,
-                data={"docLabel": self.config.doc_label, "comments": self.config.comments},
+                data={
+                    "docLabel": (item.doc_label or "").strip() or self.config.doc_label,
+                    "comments": (item.upload_comments or "").strip() or self.config.comments,
+                },
                 files={"uploadFile": (filename, payload, self.config.content_type)},
                 timeout=(15, self.config.timeout_seconds),
                 allow_redirects=False,

@@ -39,6 +39,15 @@ class SchedulerTests(unittest.TestCase):
         self.assertFalse(options["allow_redirects"])
         self.assertTrue(options["verify"])
 
+    def test_row_doc_label_and_comments_override_defaults(self):
+        item = replace(self.item, doc_label="Budget", upload_comments="Revised")
+        self.uploader.upload(item)
+        self.assertEqual(self.session.post.call_args.kwargs["data"], {"docLabel": "Budget", "comments": "Revised"})
+
+    def test_blank_row_values_fall_back_to_config(self):
+        self.uploader.upload(replace(self.item, doc_label="  ", upload_comments=None))
+        self.assertEqual(self.session.post.call_args.kwargs["data"], {"docLabel": "Application Update", "comments": ""})
+
     def test_actual_multipart_encoding_has_all_parts(self):
         self.uploader.upload(self.item)
         arguments, options = self.session.post.call_args
