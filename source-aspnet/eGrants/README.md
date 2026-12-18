@@ -99,8 +99,7 @@ eGrants/
 ??? Common/            Shared helpers (EgrantsCommon, EntraIdUserResolver, etc.)
 ??? Controllers/       MVC controllers (Egrants, EgrantsDoc, InstitutionalFiles, ...)
 ??? DAL/               EF Core AppDbContext and data-access layer
-??? Database/          Database-related assets
-??? DatabaseScripts/   SQL scripts
+??? Database/          Database scripts and related assets
 ??? Docs/              Project documentation
 ??? DTOs/              Data transfer objects
 ??? Functions/         Supporting function/model classes
