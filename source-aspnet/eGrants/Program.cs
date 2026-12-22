@@ -697,6 +697,13 @@ app.Use(async (context, next) =>
             context.Session.SetString("Menus", usr.menulist ?? string.Empty);
         }
 
+        // EGRANTS-1408: users from other ICs act under NCI with the same permissions as an NCI
+        // user in the same position (sets/clears access_scope, authority_ic, effective_role).
+        eGrants.Common.CrossIcAccess.ApplyToSession(
+            context.Session,
+            context.Session.GetString("ic"),
+            context.Session.GetInt32("position_id") ?? 0);
+
         if (context.Session.GetString("Validation")?.ToString() != "OK")
         {
             Log.Warning(

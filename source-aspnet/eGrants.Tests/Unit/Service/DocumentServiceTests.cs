@@ -648,6 +648,40 @@ namespace eGrants.Tests.Unit.Service
         }
 
         [Fact]
+        public void LoadDocs_CrossIcUser_UsesAuthorityIc()
+        {
+            // EGRANTS-1408: a non-NCI user loads the document grid under NCI so the stored
+            // procedure returns the same per-document permissions as for an NCI user.
+            var session = new TestSession();
+            var expectedDocs = new List<doclayer>();
+
+            _mockDocumentRepo
+                .Setup(repo => repo.LoadDocs(10, null, "All", "NCI", "burkec"))
+                .Returns(expectedDocs);
+
+            var mockSessionInfoService = new Mock<ISessionInfoService>();
+            mockSessionInfoService
+                .Setup(s => s.GetSessionInfo(It.IsAny<ISession>()))
+                .Returns(new SessionInfo
+                {
+                    Ic = "NHLBI",
+                    AuthorityIc = "NCI",
+                    UserId = "burkec"
+                });
+
+            var documentService = new DocumentService(
+                _mockDocumentRepo.Object,
+                mockSessionInfoService.Object,
+                _mockCommonRepo.Object,
+                _mockService.Object);
+
+            var result = documentService.LoadDocs(10, null, "All", null, session);
+
+            Assert.Same(expectedDocs, result);
+            _mockDocumentRepo.Verify(repo => repo.LoadDocs(10, null, "All", "NCI", "burkec"), Times.Once);
+        }
+
+        [Fact]
         public async Task DocCreateWithoutApplIdAsync_UsesSessionIc_ForCategoryLoading()
         {
             var sessionInfo = new SessionInfo

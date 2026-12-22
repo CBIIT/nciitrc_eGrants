@@ -158,8 +158,15 @@ namespace eGrants.Services
             _configuration = configuration;
         }
 
+        // EGRANTS-1408: users from other ICs act under the authority IC (NCI), matching the
+        // controllers' EffectiveIc, so they get the same document permissions as NCI users.
         private static string ResolveEffectiveIc(SessionInfo session)
         {
+            if (!string.IsNullOrWhiteSpace(session.AuthorityIc))
+            {
+                return session.AuthorityIc;
+            }
+
             return session.Ic ?? string.Empty;
         }
 
@@ -276,7 +283,7 @@ namespace eGrants.Services
                   applId,
                         searchType,
             categoryList,
-                     Convert.ToString(session.Ic),
+                     ResolveEffectiveIc(session),
                     Convert.ToString(session.UserId));
                 }
                 catch (SqlException ex) when (IsTransient(ex))
