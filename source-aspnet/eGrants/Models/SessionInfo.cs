@@ -39,6 +39,8 @@ namespace eGrants.Models
     {
         public string Ic { get; set; }
         public string HomeIc { get; set; }
+        // EGRANTS-1408: NCI for users from other ICs (see CrossIcAccess); empty for NCI users.
+        public string AuthorityIc { get; set; }
         public string Browser { get; set; }
         public string UserId { get; set; }
         public string WebGrantUrl { get; set; }
